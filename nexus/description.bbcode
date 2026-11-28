@@ -1,5 +1,7 @@
 [size=5][b]Every mod key and controller button, rebindable in the game's own Key Bindings menu.[/b][/size]
 
+[img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/key-bindings-demo.gif[/img]
+
 One section per installed mod in [b]Settings > Controls > Key Bindings[/b], built at every startup. Rebind everything in one place, with a keyboard or a controller.
 
 [size=4][b]Features[/b][/size]
@@ -9,13 +11,19 @@ Images: keyboard left, controller right.
 [img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/key-bindings-mod-sections.jpg[/img][/*]
 [*][b]Hard-coded game keys rebindable[/b]: Confirm, Cancel, Drop, Disassemble, Unequip, Sell Junk, Preview Item / Add Favorite, Comparison, Track Waypoint, Cycle Objective, map filters and more, on keyboard and controller. On-screen hints follow your keys.
 [img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/new-entries.png[/img][/*]
-[*][b]Controller rebinding[/b], vanilla and mod, per control scheme (Classic, Dynamic, Alternative). The menu shows buttons while you use a controller, keys while you use the keyboard.[/*]
-[*][b]Key combinations[/b] on every entry: hold one key or button, press another ([i]"Ctrl + K"[/i], [i]"LB + A"[/i]). On-screen hints show the whole combination.
+[*][b]Controller rebinding[/b], vanilla and mod, per control scheme (Classic, Dynamic, Alternative). The menu shows buttons while you use a controller, keys while you use the keyboard. Mod actions with only a controller button get an entry too.
+[img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/controller-only-entries.png[/img][/*]
+[*][b]Key combinations[/b] on entries backed by button mappings: hold one key or button, press another ([i]"Ctrl + K"[/i], [i]"LB + A"[/i]). On the keyboard the first key works like a modifier: hold it as long as you like, its own action still acts at once. On-screen hints show the whole combination.
 [img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/combination.png[/img][/*]
 [*][b]Tap or hold on one key[/b]: a (Hold) action shares its key with another action. Tap for one, hold for the other, for example Crouch (Hold) and Dodge/Dash.
 [img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/shared-key.png[/img][/*]
+[*][b]Opt-in (Hold) entries[/b] for on-foot and vehicle actions the game gives a hold (Holster Weapon, Jump, Weapon 1-4, Call Vehicle, ...): unbound by default, on both devices. Put one on another action's key: tap does that action, hold does this one, for example Reload on a tap of R and Holster Weapon on a hold.[/*]
+[*][b]Opt-in (Toggle) entries[/b] for actions the game only has as a hold (Aim, ...): unbound by default, on both devices. A press keeps the action held, the next press lets it go.
+[img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/opt-in-entries.png[/img][/*]
 [*][b]Conflict warning[/b]: a popup names new conflicts. The side panel lists what the selected key conflicts with, what it is shared with, and every conflicting key. Keys used in different contexts (Jump and the map's Track Waypoint) are not conflicts.
 [img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/conflict.png[/img][/*]
+[*][b]Search and filters[/b]: search names, sections and keys, or show only conflicts (Warning) or unbound entries (None). On a controller, Find waits for a button or combination.
+[img]https://raw.githubusercontent.com/kaporli/unified-keybinds/main/screenshots/search.png[/img][/*]
 [*][b]Unbind[/b] any entry: point at it and press [b]X[/b] (Square on a controller). [b]Defaults[/b] restores it.[/*]
 [*][b]Sync[/b] with [url=https://www.nexusmods.com/cyberpunk2077/mods/4885]Mod Settings[/url], Native Settings UI and Redscript Configuration Framework, both ways.[/*]
 [*]Changes apply at once. Keys are stored in a separate file with a backup. No game or mod files are changed.[/*]
@@ -66,8 +74,9 @@ Images: keyboard left, controller right.
 [size=4][b][color=#e5be37]Limitations[/color][/b][/size]
 [list]
 [*][color=#e5be37][b]Controller: only actions on exactly one button are listed. Movement, aiming, attacking and sticks stay as they are.[/b][/color][/*]
-[*][color=#e5be37][b]Key combinations apply after a restart, about 30 in total.[/b][/color][/*]
+[*][color=#e5be37][b]Key combinations apply after a restart, about 30 controller combinations in total. Opt-in (Hold) and (Toggle) entries, controller triggers, Native Settings UI and RCF entries use one input.[/b][/color][/*]
 [*][color=#e5be37][b]Map zoom stays on the mouse wheel.[/b][/color][/*]
+[*][color=#e5be37][b]Tutorial and Database texts and the HUD's hotkey slots show only the last key of a combination.[/b][/color][/*]
 [/list]
 [size=4][b]Requirements[/b][/size]
 [list]

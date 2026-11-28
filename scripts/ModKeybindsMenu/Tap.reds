@@ -28,9 +28,18 @@ private let m_modKeybindsPressFrame: Uint64; // frame of Sprint (Toggle)'s last 
 @addField(SprintDecisions)
 private let m_modKeybindsTapFrame: Uint64; // frame of the last tap, 0 once used
 
-@wrapMethod(SprintDecisions)
-protected func OnAttach(const stateContext: ref<StateContext>, const scriptInterface: ref<StateGameScriptInterface>) -> Void {
-  wrappedMethod(stateContext, scriptInterface);
+@addField(SprintDecisions)
+private let m_modKeybindsVersion: Int32; // ModKeybindsMenu_HoldRulesVersion the lists above were read at
+
+// The (Hold) actions sharing a button with Sprint (Toggle) as the buttons are now.
+@addMethod(SprintDecisions)
+private func ModKeybindsLoadShared() -> Void {
+  ArrayClear(this.m_modKeybindsShared);
+  ArrayClear(this.m_modKeybindsSharedKeyboard);
+  ArrayClear(this.m_modKeybindsSharedPad);
+  // Native results go into a variable first: used inline the call doesn't run.
+  let version = ModKeybindsMenu_HoldRulesVersion();
+  this.m_modKeybindsVersion = version;
   // "action|keyboard|controller|keyboardShared|controllerShared", see ModKeybindsMenu_HoldRules.
   let rules = ModKeybindsMenu_HoldRules();
   for line in rules {
@@ -39,20 +48,34 @@ protected func OnAttach(const stateContext: ref<StateContext>, const scriptInter
       let keyboard = Equals(parts[1], "1") && StrContains("," + parts[3] + ",", ",ToggleSprint,");
       let pad = Equals(parts[2], "1") && StrContains("," + parts[4] + ",", ",ToggleSprint,");
       if keyboard || pad {
-        let action = StringToName(parts[0]);
-        ArrayPush(this.m_modKeybindsShared, action);
+        ArrayPush(this.m_modKeybindsShared, StringToName(parts[0]));
         ArrayPush(this.m_modKeybindsSharedKeyboard, keyboard);
         ArrayPush(this.m_modKeybindsSharedPad, pad);
-        if NotEquals(action, n"Sprint") {
-          scriptInterface.executionOwner.RegisterInputListener(this, action);
-        }
       }
     }
   }
 }
 
 @wrapMethod(SprintDecisions)
+protected func OnAttach(const stateContext: ref<StateContext>, const scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  wrappedMethod(stateContext, scriptInterface);
+  // Every (Hold) action that may share a button is listened to: a button shared during play counts at once.
+  let rules = ModKeybindsMenu_HoldRules();
+  for line in rules {
+    let parts = StrSplit(line, "|");
+    if ArraySize(parts) == 5 && NotEquals(StringToName(parts[0]), n"Sprint") {
+      scriptInterface.executionOwner.RegisterInputListener(this, StringToName(parts[0]));
+    }
+  }
+  this.ModKeybindsLoadShared();
+}
+
+@wrapMethod(SprintDecisions)
 protected cb func OnAction(action: ListenerAction, consumer: ListenerActionConsumer) -> Bool {
+  let version = ModKeybindsMenu_HoldRulesVersion();
+  if version != this.m_modKeybindsVersion {
+    this.ModKeybindsLoadShared();
+  }
   let name = ListenerAction.GetName(action);
   let shared = ArrayFindFirst(this.m_modKeybindsShared, name);
   let result = true;

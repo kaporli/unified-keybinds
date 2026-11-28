@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <sstream>
 
 #include <json.hpp>
@@ -23,6 +24,7 @@ constexpr const char* kSchemes = "_schemes";
 constexpr const char* kPadGroup = "/key_bindings/SettingsModPad";
 
 std::string g_scheme; // control scheme in use
+std::set<std::pair<std::string, std::string>> g_ownOptions; // (group, option), see SetOwnOptions
 
 // One reader or writer of the store at a time: the game's threads and the scripts both come here,
 // and a read during a write would see half a file (and take it for a store without keys).
@@ -65,8 +67,18 @@ std::string Text(const json& aObject, const char* aKey)
 
 // The store's content. A file that exists but can't be read as keys is moved aside (keys.json.bad)
 // rather than written over, so a damaged file never costs the player's keys silently.
+fs::path RecoveryPath()
+{
+    auto path = UserSettings::Path();
+    path += ".modkeybinds-recovery";
+    return path;
+}
+
 json ReadStore(const fs::path& aStore)
 {
+    auto recovered = json::parse(Read(RecoveryPath()), nullptr, false);
+    if (recovered.is_object())
+        return recovered;
     auto text = Read(aStore);
     auto data = json::parse(text, nullptr, false);
     if (!data.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos)
@@ -93,13 +105,24 @@ json ReadStore(const fs::path& aStore)
 bool WriteStore(const fs::path& aStore, const json& aData)
 {
     std::error_code ec;
-    if (fs::exists(aStore, ec) && json::parse(Read(aStore), nullptr, false).is_object())
+    auto recovery = RecoveryPath();
+    bool recovering = fs::exists(recovery, ec);
+    auto data = aData.dump(4);
+    if (recovering && !UserSettings::WriteFile(recovery, data))
+        return false;
+    auto previous = Read(aStore);
+    if (json::parse(previous, nullptr, false).is_object())
     {
         auto bak = aStore;
         bak += ".bak";
-        fs::copy_file(aStore, bak, fs::copy_options::overwrite_existing, ec);
+        if (!UserSettings::WriteFile(bak, previous))
+            return false;
     }
-    return UserSettings::WriteFile(aStore, aData.dump(4));
+    if (!UserSettings::WriteFile(aStore, data))
+        return false;
+    if (recovering)
+        UserSettings::Archive(recovery);
+    return true;
 }
 
 json ReadSettings(const fs::path& aPath)
@@ -113,24 +136,28 @@ json ReadSettings(const fs::path& aPath)
 
 bool UserSettings::WriteFile(const fs::path& aPath, const std::string& aText)
 {
+    std::lock_guard lock(g_storeMutex);
     std::error_code ec;
     fs::create_directories(aPath.parent_path(), ec);
     // Written next to the file and moved over it, so a crash mid-write leaves the old file whole.
     auto temp = aPath;
     temp += ".tmp";
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        out << aText;
-        out.close();
-        if (out && MoveFileExW(temp.c_str(), aPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            return true;
-    }
-    fs::remove(temp, ec);
-    // Where the move isn't possible (a file held open, some virtual file systems): written in place.
-    std::ofstream out(aPath, std::ios::binary | std::ios::trunc);
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << aText;
     out.close();
-    return static_cast<bool>(out);
+    return out && MoveFileExW(temp.c_str(), aPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+}
+
+bool UserSettings::Archive(const fs::path& aPath)
+{
+    auto previous = aPath;
+    previous += ".last";
+    return MoveFileExW(aPath.c_str(), previous.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+}
+
+bool UserSettings::HasCompleteWrite(const fs::path& aPath)
+{
+    return !ReadSettings(aPath).is_null();
 }
 
 fs::path UserSettings::Path()
@@ -141,6 +168,12 @@ fs::path UserSettings::Path()
         out = fs::path(local) / "CD Projekt Red" / "Cyberpunk 2077" / "UserSettings.json";
     CoTaskMemFree(local);
     return out;
+}
+
+void UserSettings::SetOwnOptions(std::set<std::pair<std::string, std::string>> aOptions)
+{
+    std::lock_guard lock(g_storeMutex);
+    g_ownOptions = std::move(aOptions);
 }
 
 bool UserSettings::Split(const fs::path& aSource, const fs::path& aTarget, const fs::path& aStore,
@@ -155,6 +188,7 @@ bool UserSettings::Split(const fs::path& aSource, const fs::path& aTarget, const
     auto store = ReadStore(aStore);
     auto& groups = settings["data"];
     std::size_t moved = 0;
+    std::size_t cleaned = 0; // options only this mod defines, taken out
     std::map<std::pair<std::string, std::string>, std::string> mirrored; // (group, option) -> key
     for (auto it = groups.begin(); it != groups.end();)
     {
@@ -194,6 +228,25 @@ bool UserSettings::Split(const fs::path& aSource, const fs::path& aTarget, const
         if (!g.contains("options") || !g["options"].is_array())
             continue;
         auto group = Text(g, "group_name");
+        // Options only this mod defines (Draw Weapon in a vehicle, NMHK's options without NMHK) stay out:
+        // without the mod an unknown option resets every setting. A key saved there before (NMHK, older
+        // versions of this mod) goes to the option's keyboard entry unless that has one.
+        auto& list = g["options"];
+        for (auto it = list.begin(); it != list.end();)
+        {
+            auto name = Text(*it, "name");
+            if (!g_ownOptions.contains({group, name}))
+            {
+                ++it;
+                continue;
+            }
+            auto key = Text(*it, "value");
+            auto entry = std::string(Keybinds::kKeyPrefix) + name;
+            if (key.rfind("IK_", 0) == 0 && !store.contains(entry))
+                store[entry] = key;
+            it = list.erase(it);
+            ++cleaned;
+        }
         for (auto& opt : g["options"])
         {
             auto m = mirrored.find({group, Text(opt, "name")});
@@ -202,13 +255,16 @@ bool UserSettings::Split(const fs::path& aSource, const fs::path& aTarget, const
         }
     }
 
-    // Keys first, so they are never lost with the sections.
-    if (moved > 0 && !WriteStore(aStore, store))
+    // Preserve the extracted keys before cleaning an old live file, even when the cache cannot be written.
+    // A normal game write already has the full pending source outside the live file and can retry from it.
+    if ((moved > 0 || cleaned > 0) && !WriteStore(aStore, store))
     {
         aLog("Could not write " + aStore.string());
-        return false;
+        if (aSource != aTarget || !WriteFile(RecoveryPath(), store.dump(4)))
+            return false;
+        aLog("Saved the migrated keys in " + RecoveryPath().string());
     }
-    if (moved == 0 && aSource == aTarget)
+    if (moved == 0 && cleaned == 0 && aSource == aTarget)
         return true;
     if (!WriteFile(aTarget, settings.dump(4)))
     {
@@ -217,6 +273,8 @@ bool UserSettings::Split(const fs::path& aSource, const fs::path& aTarget, const
     }
     if (moved > 0)
         aLog("Saved settings; " + std::to_string(moved) + " mod sections kept in " + aStore.filename().string());
+    if (cleaned > 0)
+        aLog("Took " + std::to_string(cleaned) + " options only this mod defines out of " + aTarget.filename().string());
     return true;
 }
 
@@ -282,7 +340,7 @@ void UserSettings::SetScheme(const std::string& aScheme)
     g_scheme = aScheme;
 }
 
-void UserSettings::StoreGamePadKeys(const fs::path& aStore, const std::vector<StoredKey>& aKeys, const Keybinds::LogFn& aLog)
+bool UserSettings::StoreGamePadKeys(const fs::path& aStore, const std::vector<StoredKey>& aKeys, const Keybinds::LogFn& aLog)
 {
     std::lock_guard lock(g_storeMutex);
     auto store = ReadStore(aStore);
@@ -301,7 +359,11 @@ void UserSettings::StoreGamePadKeys(const fs::path& aStore, const std::vector<St
         changed = true;
     }
     if (changed && !WriteStore(aStore, store))
+    {
         aLog("Could not write " + aStore.string());
+        return false;
+    }
+    return true;
 }
 
 void UserSettings::MoveToSchemes(const fs::path& aStore, const std::vector<Keybinds::Action>& aActions,
@@ -390,6 +452,38 @@ void UserSettings::DropUnrecordedSchemeKeys(const fs::path& aStore, const std::v
         aLog("Could not write " + aStore.string());
     else if (dropped > 0)
         aLog("Dropped " + std::to_string(dropped) + " controller keys saved by an older version (control scheme)");
+}
+
+void UserSettings::DropKeys(const fs::path& aStore, const std::vector<std::string>& aNames, const Keybinds::LogFn& aLog)
+{
+    if (aNames.empty())
+        return;
+    std::lock_guard lock(g_storeMutex);
+    auto store = ReadStore(aStore);
+    std::size_t dropped = 0;
+    auto drop = [&](json& aKeys) {
+        if (!aKeys.is_object())
+            return;
+        for (const auto& n : aNames)
+            dropped += aKeys.erase(n);
+        if (aKeys.contains(kDefaults) && aKeys[kDefaults].is_object())
+        {
+            for (const auto& n : aNames)
+                dropped += aKeys[kDefaults].erase(n);
+        }
+    };
+    drop(store);
+    if (store.contains(kSchemes) && store[kSchemes].is_object())
+    {
+        for (auto& [scheme, keys] : store[kSchemes].items())
+            drop(keys);
+    }
+    if (dropped == 0)
+        return;
+    if (!WriteStore(aStore, store))
+        aLog("Could not write " + aStore.string());
+    else
+        aLog("Dropped " + std::to_string(dropped) + " saved keys of blacklisted opt-in entries");
 }
 
 std::string UserSettings::ListValue(const fs::path& aSettings, const fs::path& aOptions, const std::string& aGroup,

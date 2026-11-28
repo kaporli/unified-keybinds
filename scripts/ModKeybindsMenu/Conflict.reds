@@ -39,9 +39,6 @@ private let m_modKeybindsSnapKeys: array<CName>;
 @addField(SettingsMainGameController)
 private let m_modKeybindsConflictKeys: String; // the keys the last check was made for
 
-@addField(SettingsMainGameController)
-private let m_modKeybindsConflictLines: String; // ...and its popup lines
-
 // Every key binding entry, vanilla and mod, without the game's options an entry of ours replaces.
 @addMethod(SettingsMainGameController)
 private func ModKeybindsKeyVars() -> array<ref<ConfigVarName>> {
@@ -66,15 +63,16 @@ private func ModKeybindsKeyVars() -> array<ref<ConfigVarName>> {
 
 // The label of an entry, with its section when asked: "Night Vision (Kiroshi Optics)".
 private func ModKeybindsEntryLabel(v: ref<ConfigVarName>, section: Bool) -> String {
-  let label = GetLocalizedTextByKey(v.GetDisplayName());
-  if StrLen(label) == 0 {
-    label = NameToString(v.GetDisplayName());
-  }
-  // Labels like "% / %" are filled with the keys the entry lists, as the game does.
+  let size = v.GetDisplayNameKeysSize();
+  let label = size > 0 ? NameToString(v.GetDisplayName()) : GetLocalizedTextByKey(v.GetDisplayName());
+  // Match SettingsSelectorController.Refresh.
   let i = 0;
-  while i < v.GetDisplayNameKeysSize() && StrContains(label, "%") {
+  while i < size {
     label = StrReplace(label, "%", GetLocalizedTextByKey(v.GetDisplayNameKey(i)));
     i += 1;
+  }
+  if StrLen(label) == 0 {
+    label = "<NOT LOCALIZED>" + NameToString(v.GetDisplayName());
   }
   let group = section ? GetLocalizedTextByKey(v.GetGroup().GetDisplayName()) : "";
   return StrLen(group) > 0 ? label + " (" + group + ")" : label;
@@ -93,7 +91,7 @@ private func ModKeybindsKeyIcon(v: ref<ConfigVarName>) -> String {
 // Finds the conflicts for the keys as they are now. Returns one line per key for the popup, for the
 // device in view (controller buttons or keyboard keys): "[key icon]  two of its actions +how many more".
 @addMethod(SettingsMainGameController)
-private func ModKeybindsCheckConflicts() -> String {
+private func ModKeybindsCheckConflicts() -> Void {
   let vars = this.ModKeybindsKeyVars();
   let names: array<CName>;
   let keys: array<CName>;
@@ -109,13 +107,17 @@ private func ModKeybindsCheckConflicts() -> String {
     current += NameToString(v.GetValue()) + ";";
   }
   if Equals(current, this.m_modKeybindsConflictKeys) {
-    return this.m_modKeybindsConflictLines;
+    return;
   }
   this.m_modKeybindsConflictKeys = current;
   ArrayClear(this.m_modKeybindsConflictNames);
   ArrayClear(this.m_modKeybindsConflictRaw);
   ArrayClear(this.m_modKeybindsSharedNames);
   ArrayClear(this.m_modKeybindsSharedLists);
+  ArrayClear(this.m_modKeybindsPanelKeys);
+  ArrayClear(this.m_modKeybindsPanelIcons);
+  ArrayClear(this.m_modKeybindsPanelRows);
+  ArrayClear(this.m_modKeybindsPanelMore);
   // Native results go into a variable first: used inline the call doesn't run.
   let results = ModKeybindsMenu_Conflicts(names, keys, groups, atDefault);
   // Per entry "conflicts;shared".
@@ -165,24 +167,8 @@ private func ModKeybindsCheckConflicts() -> String {
     }
     i += 1;
   }
-  let lines = "";
-  ArrayClear(this.m_modKeybindsPanelKeys);
-  ArrayClear(this.m_modKeybindsPanelIcons);
-  ArrayClear(this.m_modKeybindsPanelRows);
-  ArrayClear(this.m_modKeybindsPanelMore);
   i = 0;
   while i < ArraySize(sharedKeys) {
-    // Long action names are cut: the row has the key at its right end.
-    let labels = sharedLabels[i];
-    if StrLen(labels) > 32 {
-      labels = StrLeft(labels, 30) + "...";
-    }
-    // Native results go into a variable first: used inline the call doesn't run.
-    let keyText = ModKeybindsMenu_KeyText(sharedKeys[i]);
-    lines += "\n[" + sharedIcons[i] + "|" + keyText + "]  " + labels;
-    if sharedCounts[i] > 2 {
-      lines += ", +" + IntToString(sharedCounts[i] - 2) + " more";
-    }
     // Side panel: the key's icon and its actions, the color set when an entry is hovered.
     ArrayPush(this.m_modKeybindsPanelKeys, sharedKeys[i]);
     ArrayPush(this.m_modKeybindsPanelIcons, sharedIcons[i]);
@@ -190,8 +176,6 @@ private func ModKeybindsCheckConflicts() -> String {
     ArrayPush(this.m_modKeybindsPanelMore, sharedCounts[i] > 2 ? sharedCounts[i] - 2 : 0);
     i += 1;
   }
-  this.m_modKeybindsConflictLines = lines;
-  return lines;
 }
 
 // How many entries of a comma list of names are listed.
@@ -286,13 +270,13 @@ private func ModKeybindsNewConflicts() -> String {
               if StrLen(label) > 36 {
                 label = StrLeft(label, 34) + "...";
               }
-              rows += "\n    with " + label;
+              rows += "\n    " + label;
             }
             shown += 1;
           }
         }
         if shown > 3 {
-          rows += "\n~    +" + IntToString(shown - 3) + " more";
+          rows += "\n~    +" + IntToString(shown - 3);
         }
       }
       count += 1;
@@ -302,9 +286,9 @@ private func ModKeybindsNewConflicts() -> String {
     return "";
   }
   if count > 3 {
-    rows += "\n~+" + IntToString(count - 3) + " more keys";
+    rows += "\n~+" + IntToString(count - 3);
   }
-  return "New key conflict:" + rows + "\n~The side panel lists every conflict.";
+  return GetLocalizedTextByKey(n"UI-Settings-ButtonMappings-Misc-Collision") + rows;
 }
 
 // The side panel lines for an entry: what its key conflicts with (red) and is shared with (the panel's
@@ -355,11 +339,11 @@ private func ModKeybindsConflictLine(v: ref<ConfigVarName>) -> String {
   }
   let used = 0;
   if nA > 0 {
-    text = icon + "  <Rich color=\"MainColors.Red\">CONFLICTS WITH</>" + this.ModKeybindsRows(this.m_modKeybindsConflictRaw[i], names, vars, limitA);
+    text = icon + this.ModKeybindsRows(this.m_modKeybindsConflictRaw[i], names, vars, limitA);
     used += 36 + 32 * (nA > limitA ? limitA : nA);
   }
   if nB > 0 {
-    text += (StrLen(text) > 0 ? "\n\n" : "") + icon + "  <Rich " + this.m_descriptionWarningRichColor + ">IS SHARED WITH</>"
+    text += (StrLen(text) > 0 ? "\n\n" : "") + icon
       + this.ModKeybindsRows(this.m_modKeybindsSharedLists[j], names, vars, limitB);
     used += 36 + 32 * (nB > limitB ? limitB : nB) + (nA > 0 ? 55 : 0);
   }
@@ -372,7 +356,7 @@ private func ModKeybindsConflictLine(v: ref<ConfigVarName>) -> String {
   }
   if count > 0 {
     text += (StrLen(text) > 0 ? "\n\n" : "") + "<Rich color=\"MainColors.Grey\">________________________</>\n\n"
-      + "<Rich color=\"MainColors.Grey\" size=\"30\">ALL CONFLICTS (" + IntToString(count) + (count == 1 ? " KEY)" : " KEYS)") + "</>";
+      + "<Rich color=\"MainColors.Grey\" size=\"30\">" + GetLocalizedTextByKey(n"Gameplay-Scanning-NPC-Warning") + " (" + IntToString(count) + ")</>";
     // A few one-line rows, the hovered entry's key first: the panel has no scrolling and ends above the
     // button hints.
     // In red when the hovered entry is part of that key's conflict, not only on the key.
@@ -401,7 +385,7 @@ private func ModKeybindsConflictLine(v: ref<ConfigVarName>) -> String {
           row = first;
           left += 1;
         }
-        let more = left > 0 ? ", +" + IntToString(left) + " more" : "";
+        let more = left > 0 ? ", +" + IntToString(left) : "";
         if StrLen(row) + StrLen(more) > 36 {
           row = StrLeft(row, 33 - StrLen(more)) + "...";
         }
@@ -412,7 +396,7 @@ private func ModKeybindsConflictLine(v: ref<ConfigVarName>) -> String {
       shown += 1;
     }
     if count > panelRows {
-      text += "\n<Rich size=\"12\"> </>\n<Rich color=\"MainColors.Grey\">+" + IntToString(count - panelRows) + " more keys</>";
+      text += "\n<Rich size=\"12\"> </>\n<Rich color=\"MainColors.Grey\">+" + IntToString(count - panelRows) + "</>";
     }
   }
   return text;

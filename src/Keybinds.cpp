@@ -1,6 +1,10 @@
 #include "Keybinds.hpp"
+#include "HoldToggleExceptions.hpp"
+#include "TapActions.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cctype>
 #include <fstream>
 #include <functional>
@@ -8,6 +12,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include <json.hpp>
 #include <pugixml.hpp>
@@ -19,6 +24,18 @@ namespace
 {
 // Every group this mod adds starts with this, so old copies are easy to find and replace.
 constexpr const char* kGroupPrefix = "/key_bindings/SettingsMod";
+constexpr const char* kToggleText = "LocKey#17809"; // the game's "Toggle"
+
+// Exceptions to the opt-in (Hold) / (Toggle) rules, compiled in (HoldToggleExceptions.hpp).
+std::set<std::string> NameSet(const char* const* aNames)
+{
+    std::set<std::string> out;
+    for (; *aNames; ++aNames)
+        out.insert(*aNames);
+    return out;
+}
+const std::set<std::string> g_optInBlacklist = NameSet(kOptInBlacklist);
+const std::set<std::string> g_optInWhitelist = NameSet(kOptInWhitelist);
 
 struct Button
 {
@@ -30,6 +47,9 @@ struct Button
     // Controller buttons without overridableUI in the mappings that carry the action, with those mappings.
     std::map<std::string, std::vector<std::string>> pads;
     std::string type = "Button";       // type of the first mapping
+    std::set<std::string> padMappings; // mappings of the action with a controller input of any kind
+    // Controller buttons in pads that are a combination of the game's (LB+RB): button id -> its buttons.
+    std::map<std::string, std::vector<std::string>> padCombos;
 };
 
 bool IsPad(const std::string& aKey)
@@ -90,6 +110,26 @@ Groups ReadGroups(const pugi::xml_document& aDoc)
     return out;
 }
 
+// The game's controller combinations (buttonGroups of two or more controller buttons, LB+RB): id -> buttons.
+Groups ReadPadCombos(const pugi::xml_document& aDoc)
+{
+    Groups out;
+    for (auto group : aDoc.child("bindings").children("buttonGroup"))
+    {
+        std::vector<std::string> keys;
+        bool pads = true;
+        for (auto button : group.children("button"))
+        {
+            std::string id = button.attribute("id").as_string();
+            pads = pads && IsPadButton(id, {});
+            keys.push_back(id);
+        }
+        if (pads && keys.size() >= 2 && IsPad(group.attribute("id").as_string()))
+            out[group.attribute("id").as_string()] = keys;
+    }
+    return out;
+}
+
 // Controller schemes (Settings > Controls > Control Scheme). A mapping with a copy for every scheme
 // (Name_Legacy, Name_Agile, Name_Alternative) gets its controller buttons from the copy of the scheme
 // in use; its own are ignored. Its keyboard keys stay. Mapping -> copy for aScheme.
@@ -142,7 +182,9 @@ const std::vector<HardCodedOption>& HardCodedOptions()
         {"contextHelp", "/key_bindings/SettingsUI", 25, "LocKey#77907", {}},
         {"filterNavUp", "/key_bindings/SettingsUI", 28, "% (Map)", {"LocKey#77801"}},
         {"filterNavDown", "/key_bindings/SettingsUI", 29, "% (Map)", {"LocKey#77802"}},
-        {"filterNavToggle", "/key_bindings/SettingsUI", 30, "%", {"LocKey#15393"}}};
+        {"filterNavToggle", "/key_bindings/SettingsUI", 30, "%", {"LocKey#15393"}},
+        // Not from NMHK: Draw Weapon in a vehicle (AddVehicleDrawMapping), the game's hint text.
+        {Keybinds::kVehicleDrawOption, "/key_bindings/SettingsVehicle", 24, "LocKey#45381", {}}};
     return options;
 }
 
@@ -218,6 +260,86 @@ void AddHardCodedNames(pugi::xml_document& aDoc)
     }
 }
 
+// Draw Weapon in a vehicle, see Keybinds::AddVehicleDraw.
+constexpr const char* kVehicleDrawMapping = "ModKeybindsVehicleSwitchItem_Button";
+constexpr const char* kVehicleItems = "ModKeybindsVehicleItems";
+
+// A copy of SwitchItem_Button whose keyboard key carries the vehicle option instead of switchItem.
+// Other overridableUI names on it are dropped: those keys stay with the original.
+void AddVehicleDrawMapping(pugi::xml_document& aDoc)
+{
+    auto bindings = aDoc.child("bindings");
+    if (bindings.find_child_by_attribute("mapping", "name", kVehicleDrawMapping))
+        return;
+    auto source = bindings.find_child_by_attribute("mapping", "name", "SwitchItem_Button");
+    if (!source)
+        return;
+    auto copy = bindings.insert_copy_after(source, source);
+    copy.attribute("name") = kVehicleDrawMapping;
+    bool named = false;
+    for (auto button : copy.children("button"))
+    {
+        auto ui = button.attribute("overridableUI");
+        if (!ui)
+            continue;
+        if (!named && std::string(ui.as_string()) == "switchItem")
+        {
+            ui = Keybinds::kVehicleDrawOption;
+            named = true;
+        }
+        else
+            button.remove_attribute(ui);
+    }
+    // Kept without the option too: the vehicle contexts use this mapping either way.
+}
+
+// The vehicle contexts (and the menu's SettingsVehicle) include a copy of Items with Switch Item on the
+// mapping above; EnterCombatMode (the draw hint) and MountedWeapons_SwitchWeapons (draw and switch on a
+// vehicle with weapons of its own) move to it too. False if already split or no Items.
+bool SplitVehicleItems(pugi::xml_document& aDoc)
+{
+    auto bindings = aDoc.child("bindings");
+    if (bindings.find_child_by_attribute("context", "name", kVehicleItems))
+        return false;
+    auto items = bindings.find_child_by_attribute("context", "name", "Items");
+    if (!items)
+        return false;
+    bool used = false;
+    for (auto context : bindings.children("context"))
+    {
+        std::string name = context.attribute("name").as_string();
+        if (name.rfind("Vehicle", 0) == 0 || name == "SettingsVehicle")
+        {
+            for (auto include : context.children("include"))
+            {
+                if (std::string(include.attribute("name").as_string()) == "Items")
+                {
+                    include.attribute("name") = kVehicleItems;
+                    used = true;
+                }
+            }
+        }
+        for (auto action : context.children("action"))
+        {
+            std::string map = action.attribute("map").as_string();
+            // Vehicles with weapons of their own draw (and switch them) on MountedWeapons_SwitchWeapons.
+            if ((std::string(action.attribute("name").as_string()) == "EnterCombatMode" && map == "SwitchItem_Button") ||
+                map == "Vehicle_MountedWeapons_SwitchWeapons_Button")
+                action.attribute("map") = kVehicleDrawMapping;
+        }
+    }
+    if (!used)
+        return false;
+    auto copy = bindings.insert_copy_after(items, items);
+    copy.attribute("name") = kVehicleItems;
+    for (auto action : copy.children("action"))
+    {
+        if (std::string(action.attribute("map").as_string()) == "SwitchItem_Button")
+            action.attribute("map") = kVehicleDrawMapping;
+    }
+    return true;
+}
+
 // overridableUI -> first keyboard button id, in document order. A mapping with a single key
 // and no overridableUI is listed by its own name, it gets one in the copy the game reads.
 // aCopies receives the mappings whose controller buttons come from a scheme's copy.
@@ -229,6 +351,7 @@ std::map<std::string, Button> ReadMappings(const fs::path& aFile, const std::str
     if (!doc.load_file(aFile.c_str()))
         return out;
     AddHardCodedNames(doc);
+    AddVehicleDrawMapping(doc);
 
     auto copies = SchemeCopies(doc, aScheme);
     std::map<std::string, pugi::xml_node> byName;
@@ -238,6 +361,7 @@ std::map<std::string, Button> ReadMappings(const fs::path& aFile, const std::str
         *aCopies = copies;
 
     auto groups = ReadGroups(doc);
+    auto padCombos = ReadPadCombos(doc);
     // buttonGroups without buttons: a placeholder for a key another mod puts in place.
     std::set<std::string> empty;
     for (auto group : doc.child("bindings").children("buttonGroup"))
@@ -259,10 +383,38 @@ std::map<std::string, Button> ReadMappings(const fs::path& aFile, const std::str
             for (auto other : mapping.children("button"))
             {
                 std::string padId = other.attribute("id").as_string();
-                if (IsPadButton(padId, groups))
+                if (IsPadButton(padId, groups) || padCombos.contains(padId))
+                {
                     b.pads[padId] = {name};
+                    if (auto c = padCombos.find(padId); c != padCombos.end())
+                        b.padCombos[padId] = c->second;
+                }
             }
             continue;
+        }
+        // A Button mapping with a single controller button (or a controller buttonGroup), no keyboard key and
+        // no overridableUI: listed by its own name too, with no key; it gets a controller entry.
+        if (std::string(mapping.attribute("type").as_string("Button")) == "Button" && *mapping.attribute("name").as_string())
+        {
+            std::vector<std::string> ids;
+            bool other = false;
+            for (auto button : mapping.children("button"))
+            {
+                std::string id = button.attribute("id").as_string();
+                if (button.attribute("overridableUI") || !(IsPadButton(id, groups) || padCombos.contains(id)))
+                    other = true;
+                ids.push_back(id);
+            }
+            if (!other && ids.size() == 1)
+            {
+                std::string name = mapping.attribute("name").as_string();
+                auto& b = out.emplace(name, Button{"", order++, {name}, {}}).first->second;
+                b.pads[ids[0]] = {name};
+                b.padMappings.insert(name);
+                if (auto c = padCombos.find(ids[0]); c != padCombos.end())
+                    b.padCombos[ids[0]] = c->second;
+                continue;
+            }
         }
         for (auto button : mapping.children("button"))
         {
@@ -296,11 +448,15 @@ std::map<std::string, Button> ReadMappings(const fs::path& aFile, const std::str
             for (auto other : padSource.children("button"))
             {
                 std::string padId = other.attribute("id").as_string();
+                if (IsPad(padId))
+                    it->second.padMappings.insert(mapping.attribute("name").as_string());
                 // A button with no overridableUI, or with the action's own (the mod gave the key and the
                 // button one name): the action's controller button.
                 std::string own = other.attribute("overridableUI").as_string();
-                if ((!own.empty() && own != name) || !IsPadButton(padId, groups))
+                if ((!own.empty() && own != name) || !(IsPadButton(padId, groups) || padCombos.contains(padId)))
                     continue;
+                if (auto c = padCombos.find(padId); c != padCombos.end())
+                    it->second.padCombos[padId] = c->second;
                 auto& maps = it->second.pads[padId];
                 if (std::find(maps.begin(), maps.end(), mapName) == maps.end())
                     maps.push_back(mapName);
@@ -563,6 +719,7 @@ Uses ReadUses(const fs::path& aContexts)
     pugi::xml_document doc;
     if (!doc.load_file(aContexts.c_str()))
         return out;
+    SplitVehicleItems(doc);
     for (auto context : doc.child("bindings").children("context"))
     {
         std::string name = context.attribute("name").as_string();
@@ -906,14 +1063,28 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
     auto files = ReadLabelFiles(aRoot, aLog);
     auto uses = ReadUses(aRoot / "r6" / "cache" / "inputContexts.xml");
     std::set<std::string> ownEvents; // actions with accepted events of their own
+    std::map<std::string, std::set<std::string>> eventNames; // ...and those events
+    std::set<std::string> holds; // actions the game declares a hold for
+    std::set<std::string> multitaps; // actions the game declares a multitap for (QuickExit: a double tap)
     {
         pugi::xml_document contexts;
         if (contexts.load_file((aRoot / "r6" / "cache" / "inputContexts.xml").c_str()))
         {
             for (auto e : contexts.child("bindings").children("acceptedEvents"))
+            {
                 ownEvents.insert(e.attribute("action").as_string());
+                for (auto ev : e.children("event"))
+                    eventNames[e.attribute("action").as_string()].insert(ev.attribute("name").as_string());
+            }
+            for (auto h : contexts.child("bindings").children("hold"))
+                holds.insert(h.attribute("action").as_string());
+            for (auto m : contexts.child("bindings").children("multitap"))
+                multitaps.insert(m.attribute("action").as_string());
         }
     }
+    std::set<std::string> listedLower; // option names, lower case
+    for (const auto& n : listed)
+        listedLower.insert(Lower(n));
     // A scheme's copy takes the place of its mapping wherever that is used.
     for (const auto& [mapping, copy] : copies)
     {
@@ -963,6 +1134,9 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
                 p.name = kPadPrefix + aName + (menu && !existing.empty() ? "_Menu_" + groups[i].button.substr(7) :
                     groups.size() > 1 ? "_" + groups[i].button.substr(7) : "");
                 p.defaultKey = groups[i].button;
+                // A combination of the game's (LB+RB): shown and kept as one, like a mod's key combination.
+                if (auto c = aButton.padCombos.find(groups[i].button); c != aButton.padCombos.end())
+                    p.combo = c->second;
                 p.mappings = groups[i].mappings;
                 p.pad = true;
                 p.place = Category(groups[i].contexts);
@@ -1079,8 +1253,115 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
                                       std::none_of(a.gameActions.begin(), a.gameActions.end(),
                                                    [&](const auto& act) { return ownEvents.contains(act); });
                     }
+                    // Opt-in "(Hold)" entries (kHoldPrefix): for an on-foot or vehicle button option with a
+                    // keyboard entry, not a (Hold) option itself and without one, whose mappings feed actions
+                    // the game declares a hold for that take a press and a release (the tap a hold sends).
+                    // The actions the option's key feeds (taking a press and a release) and those the game
+                    // declares a hold for.
+                    std::vector<std::string> keyActs, held;
+                    bool keyEntry = !it->second.id.empty() && !IsPad(it->second.id);
+                    if (keyEntry && it->second.type == "Button" && !IsShareVariant(name) &&
+                        (a.section == "SettingsLocomotion" || a.section == "SettingsVehicle") &&
+                        !listedLower.contains(Lower(name) + "hold"))
+                    {
+                        for (const auto& m : it->second.mappings)
+                        {
+                            auto use = uses.find(m);
+                            if (use == uses.end())
+                                continue;
+                            for (const auto& act : use->second.actions)
+                            {
+                                // Not an action that only reacts to its multitap: the game never sends it the
+                                // key's plain press (a press through would act as the double tap).
+                                auto ev = eventNames.find(act);
+                                bool taps = ev == eventNames.end()
+                                                ? !multitaps.contains(act)
+                                                : ev->second.contains("BUTTON_PRESSED") && ev->second.contains("BUTTON_RELEASED");
+                                if (!taps || listedLower.contains(Lower(act) + "hold") ||
+                                    std::find(keyActs.begin(), keyActs.end(), act) != keyActs.end())
+                                    continue;
+                                keyActs.push_back(act);
+                                if (holds.contains(act))
+                                    held.push_back(act);
+                            }
+                        }
+                    }
+                    // A long press of the entry's key acts as a long press of the option's key would, on
+                    // every action it feeds, except where the held action is read as a tap (Holster Weapon,
+                    // Weapon 1): then the option's tap actions get a tap (HoldTaps).
+                    std::vector<std::string> holdOf;
+                    bool holdTaps = std::any_of(held.begin(), held.end(), [](const auto& h) { return HoldTaps(h); });
+                    if (!held.empty() || g_optInWhitelist.contains(name + "Hold"))
+                    {
+                        for (const auto& act : keyActs)
+                        {
+                            if (!holdTaps || HoldTaps(act))
+                                holdOf.push_back(act);
+                        }
+                    }
+                    // Opt-in "(Toggle)" entries (kTogglePrefix): for the same options without a game (Toggle)
+                    // option and not read as a tap, when a held action takes the accepted events of the game's
+                    // own hold and toggle actions (VisionHold, ToggleCrouch): press, release and hold complete,
+                    // no hold progress. A press latches every action the key feeds.
+                    std::vector<std::string> toggleOf;
+                    if (!holdTaps && !listedLower.contains(Lower(name) + "toggle"))
+                    {
+                        static const std::set<std::string> kHeld = {"BUTTON_PRESSED", "BUTTON_RELEASED",
+                                                                    "BUTTON_HOLD_COMPLETE"};
+                        if (std::any_of(held.begin(), held.end(), [&](const auto& h) {
+                                auto ev = eventNames.find(h);
+                                return ev != eventNames.end() && ev->second == kHeld;
+                            }) ||
+                            g_optInWhitelist.contains(name + "Toggle"))
+                            toggleOf = keyActs;
+                    }
+                    // Both kinds, each a keyboard and a controller entry, unbound, with the game's label and a
+                    // suffix: the game's "Hold" or "Toggle" text in parentheses. The exceptions file can drop
+                    // an entry (blacklist) or add one the rule leaves out (whitelist, above).
+                    auto optIn = [&](const char* aKind, const std::string& aPrefix, const std::vector<std::string>& aOf,
+                                     bool aHold) {
+                        std::vector<Action> out;
+                        if (aOf.empty() || g_optInBlacklist.contains(name + aKind))
+                            return out;
+                        Action h = a;
+                        h.name = kKeyPrefix + name + aKind;
+                        h.group = std::string(kGroupPrefix) + "Key" + Slug(a.section);
+                        h.defaultKey = kUnbound;
+                        h.mappings = {aPrefix + name + "_Button"};
+                        h.place = PlaceOf(it->second.mappings);
+                        if (aHold)
+                            h.holdOf = aOf;
+                        else
+                            h.toggleOf = aOf;
+                        h.holdTaps = aHold && holdTaps;
+                        h.holdShare = aHold;     // tap for the other action, hold for this one
+                        h.buttonMapping = false; // single keys: the binding word of a combination is unverified
+                        h.gameOption.clear();    // nothing to mirror into the game's options
+                        h.gameGroup.clear();
+                        if (!h.labelKeys.empty())
+                            h.labelFormat = h.labelKey + " (%)";
+                        else if (h.labelKey.rfind("LocKey#", 0) == 0)
+                        {
+                            h.labelFormat = "% (%)";
+                            h.labelKeys = {h.labelKey};
+                        }
+                        else
+                            h.labelFormat = h.label + " (%)";
+                        h.labelKeys.push_back(aHold ? "LocKey#565" : kToggleText);
+                        Action p = h;
+                        p.name = kPadPrefix + name + aKind;
+                        p.group = std::string(kGroupPrefix) + "Pad" + Slug(a.section);
+                        p.pad = true;
+                        out.push_back(std::move(h));
+                        out.push_back(std::move(p));
+                        return out;
+                    };
+                    // Keyboard, controller; (Hold) first.
+                    std::vector<Action> holdEntries = optIn("Hold", kHoldPrefix, holdOf, true);
+                    for (auto& t : optIn("Toggle", kTogglePrefix, toggleOf, false))
+                        holdEntries.push_back(std::move(t));
                     // The keyboard entry: the option's keyboard key (or the id of its key combination).
-                    if (!it->second.id.empty() && !IsPad(it->second.id))
+                    if (keyEntry)
                     {
                         Action k = a;
                         k.name = kKeyPrefix + name;
@@ -1091,6 +1372,8 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
                         k.buttonMapping = it->second.type == "Button";
                         k.place = PlaceOf(k.mappings);
                         vanillaKeys.push_back(std::move(k));
+                        for (std::size_t e = 0; e < holdEntries.size(); e += 2)
+                            vanillaKeys.push_back(holdEntries[e]);
                     }
                     a.group = std::string(kGroupPrefix) + "Pad" + Slug(a.section);
                     auto pads = padEntries(it->second, name, a);
@@ -1111,6 +1394,33 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
                         if (!p.mappings.empty())
                             pads.push_back(std::move(p));
                     }
+                    // Any other button action the game gives no controller input during play (Quick Save,
+                    // Weapon 1-4, Inventory) gets an unbound entry too. Menu-only mappings are left out.
+                    else if (pads.empty() && it->second.type == "Button" && !NoPadEntry(name))
+                    {
+                        Action p = a;
+                        p.name = kPadPrefix + name;
+                        p.defaultKey = kUnbound;
+                        p.pad = true;
+                        std::set<std::string> contexts;
+                        for (const auto& m : it->second.mappings)
+                        {
+                            auto use = uses.find(m);
+                            if (use == uses.end() || IsMenuOnly(use->second))
+                                continue;
+                            // A controller input during play already (a stick, a combination): no entry.
+                            if (it->second.padMappings.contains(m))
+                            {
+                                p.mappings.clear();
+                                break;
+                            }
+                            p.mappings.push_back(m);
+                            contexts.insert(use->second.contexts.begin(), use->second.contexts.end());
+                        }
+                        p.place = Category(contexts);
+                        if (!p.mappings.empty())
+                            pads.push_back(std::move(p));
+                    }
                     for (auto& p : pads)
                     {
                         // Sharing is for the entry on foot.
@@ -1122,6 +1432,8 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
                         }
                         vanillaPads.push_back(std::move(p));
                     }
+                    for (std::size_t e = 1; e < holdEntries.size(); e += 2)
+                        vanillaPads.push_back(holdEntries[e]);
                 }
             }
         }
@@ -1167,15 +1479,40 @@ std::vector<Keybinds::Action> Keybinds::Collect(const fs::path& aRoot, const std
             }
         }
 
-        // Controller buttons next to the key.
+        // Controller buttons next to the key, or a controller button alone (no keyboard entry then).
         std::vector<Action> pads;
+        bool padOnly = button.id.empty() && !button.pads.empty();
+        // A controller button alone: the device word adds nothing ("Swap Pad Down" > "Swap Down").
+        if (padOnly && !files.labels.contains(name))
+        {
+            std::string label;
+            std::istringstream in(action.label);
+            for (std::string w; in >> w;)
+            {
+                if (w == "Pad" || w == "Gamepad" || w == "Controller")
+                    continue;
+                if (w.size() > 3 && w.rfind("Pad", 0) == 0 && std::isupper(static_cast<unsigned char>(w[3])))
+                    w.erase(0, 3);
+                label += (label.empty() ? "" : " ") + w;
+            }
+            if (!label.empty())
+                action.label = label;
+        }
         if (!pad && !action.placeholder)
         {
             Action base;
             base.section = action.section;
             base.label = action.label;
-            base.labelKey = LabelKey(action);
+            // A controller-only entry owns its label. There is no keyboard entry to register it.
+            if (!padOnly)
+                base.labelKey = LabelKey(action);
             pads = padEntries(button, name, base);
+        }
+        if (padOnly)
+        {
+            for (auto& p : pads)
+                found.push_back({button, std::move(p)});
+            continue;
         }
         action.buttonMapping = button.type == "Button";
         if (!pad)
@@ -1252,12 +1589,31 @@ constexpr std::size_t kMaxCombos = 30;
 
 std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<Action>& aActions,
                                      const std::map<std::string, std::string>& aSaved, const LogFn& aLog,
-                                     std::vector<ComboHint>* aHints)
+                                     std::vector<ComboHint>* aHints,
+                                     const std::function<bool(const std::string&, const std::string&, const std::string&)>& aKeyCombo)
 {
     pugi::xml_document doc;
     if (!doc.load_file(aMerged.c_str()))
         return {};
     AddHardCodedNames(doc);
+    AddVehicleDrawMapping(doc);
+    // The "(Hold)" and "(Toggle)" entries' mappings, with a keyboard row (its saved key, else a key no device
+    // sends; not the controller row's stand-in, the game keeps one of two rows with one key). The controller
+    // row comes below like any unbound controller entry's.
+    for (const auto& a : aActions)
+    {
+        if ((a.holdOf.empty() && a.toggleOf.empty()) || a.pad || a.mappings.empty())
+            continue;
+        auto mapping = doc.child("bindings").append_child("mapping");
+        mapping.append_attribute("name") = a.mappings[0].c_str();
+        mapping.append_attribute("type") = "Button";
+        auto saved = aSaved.find(a.name);
+        bool bound = saved != aSaved.end() && saved->second.rfind("IK_", 0) == 0 && !IsPad(saved->second) &&
+                     saved->second.find('+') == std::string::npos;
+        auto row = mapping.append_child("button");
+        row.append_attribute("id") = bound ? saved->second.c_str() : "IK_Unknown0B";
+        row.append_attribute("overridableUI") = a.name.c_str();
+    }
     std::map<std::string, std::string> aCombos;
     for (const auto& [name, key] : aSaved)
     {
@@ -1273,7 +1629,7 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
     for (const auto& a : aActions)
     {
         names.insert(a.name);
-        if (a.name.rfind(kKeyPrefix, 0) == 0)
+        if (a.name.rfind(kKeyPrefix, 0) == 0 && !a.gameOption.empty())
             keyNames[a.gameOption] = a.name;
         if (a.name.rfind(kPadPrefix, 0) == 0)
         {
@@ -1371,6 +1727,25 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
                 continue;
             auto modifier = combo->second.substr(0, plus);
             auto key = combo->second.substr(plus + 1);
+            // Keyboard and mouse: the second key alone. The plugin's event filter lets it through while the
+            // first key is held (AcceptedEvents::SetKeyCombos). A buttonGroup holds back the first key's own
+            // action for its whole timeWindow, and fires only when both go down within it.
+            if (!IsPad(modifier))
+            {
+                if (!aKeyCombo || !aKeyCombo(mapping.attribute("name").as_string(), modifier, key))
+                {
+                    aLog("Key combination " + combo->second + " of " + combo->first +
+                         " can't be applied (no event filter, a key it doesn't know, or no action on the mapping): "
+                         "it keeps its key");
+                    continue;
+                }
+                button.attribute("id") = key.c_str();
+                button.attribute("overridableUI") = (kComboRowPrefix + combo->first).c_str();
+                if (aHints)
+                    aHints->push_back({mapping.attribute("name").as_string(), false, key, modifier});
+                changed = true;
+                continue;
+            }
             auto groupId = "ModKeybindsMenu_" + modifier + "_" + key;
             if (!declared.contains(groupId))
             {
@@ -1380,7 +1755,9 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
                          combo->first + " keeps its key");
                     continue;
                 }
-                // Room to press the modifier (or held button) a moment before the key.
+                // Room to press the held button a moment before the other. The game fires a group when its
+                // buttons go down within timeWindow (default 0.1 s) and holds back the first one's own action
+                // that long.
                 auto group = bindings.prepend_child("buttonGroup");
                 group.append_attribute("id") = groupId.c_str();
                 group.append_attribute("timeWindow") = "0.5f";
@@ -1390,6 +1767,7 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
                 ++count;
             }
             button.attribute("id") = groupId.c_str();
+            button.attribute("overridableUI") = (kComboRowPrefix + combo->first).c_str();
             combos.push_back(button);
             if (aHints)
                 aHints->push_back({mapping.attribute("name").as_string(), IsPad(modifier), key, modifier});
@@ -1414,7 +1792,8 @@ std::vector<Keybinds::ActionCombo> Keybinds::ComboActions(const fs::path& aConte
     pugi::xml_document doc;
     if (!doc.load_file(aContexts.c_str()))
         return out;
-    std::set<std::pair<std::string, bool>> seen;
+    SplitVehicleItems(doc);
+    std::set<std::tuple<std::string, std::string, std::string, std::string>> seen;
     for (auto context : doc.child("bindings").children("context"))
     {
         for (auto action : context.children("action"))
@@ -1423,10 +1802,25 @@ std::vector<Keybinds::ActionCombo> Keybinds::ComboActions(const fs::path& aConte
             std::string name = action.attribute("name").as_string();
             for (const auto& h : aHints)
             {
-                if (h.mapping == map && seen.insert({name, h.pad}).second)
+                if (h.mapping == map && seen.insert({name, h.mapping, h.modifier, h.key}).second)
                     out.push_back({name, h.pad, h.key, h.modifier});
             }
         }
+    }
+    return out;
+}
+
+std::set<std::string> Keybinds::ContextMaps(const fs::path& aContexts)
+{
+    std::set<std::string> out;
+    pugi::xml_document doc;
+    if (!doc.load_file(aContexts.c_str()))
+        return out;
+    SplitVehicleItems(doc);
+    for (auto context : doc.child("bindings").children("context"))
+    {
+        for (auto action : context.children("action"))
+            out.insert(action.attribute("map").as_string());
     }
     return out;
 }
@@ -1463,6 +1857,25 @@ std::string Keybinds::AddHardCodedOptions(const std::string& aOptions)
         }
     }
     return changed ? data.dump(4) : aOptions;
+}
+
+std::set<std::pair<std::string, std::string>> Keybinds::OwnHardCodedOptions(const std::string& aOptions)
+{
+    // Draw Weapon in a vehicle is never another mod's: always ours, also when aOptions can't be read.
+    std::set<std::pair<std::string, std::string>> out = {{"/key_bindings/SettingsVehicle", kVehicleDrawOption}};
+    auto data = json::parse(aOptions, nullptr, false);
+    if (data.is_discarded() || !data.contains("options") || !data["options"].is_array())
+        return out;
+    for (const auto& h : HardCodedOptions())
+        out.insert({h.group, h.name});
+    for (const auto& list : data["options"])
+    {
+        if (!list.contains("options") || !list["options"].is_array())
+            continue;
+        for (const auto& o : list["options"])
+            out.erase({list.value("group_name", ""), o.value("name", "")});
+    }
+    return out;
 }
 
 std::string Keybinds::MergeOptions(const std::string& aBaseOptions, const std::vector<Action>& aActions)
@@ -1542,7 +1955,7 @@ std::map<std::string, std::map<std::string, std::string>> Keybinds::GameKeys(con
 }
 
 std::vector<Keybinds::HoldOnly> Keybinds::HoldOnlyActions(const std::vector<Action>& aActions,
-                                                          const std::map<std::string, std::string>& aSaved, bool aAll,
+                                                          const std::map<std::string, std::string>& aSaved,
                                                           const fs::path& aContexts)
 {
     // One per (Hold) option, its entries of both devices together.
@@ -1585,7 +1998,7 @@ std::vector<Keybinds::HoldOnly> Keybinds::HoldOnlyActions(const std::vector<Acti
     for (auto& [option, entry] : byOption)
     {
         auto& [h, acts] = entry;
-        if (!h.keyboard.shared && !h.controller.shared && !(aAll && share.contains(option)))
+        if (!h.keyboard.shared && !h.controller.shared && !share.contains(option))
             continue;
         for (const auto& act : acts)
         {
@@ -1596,7 +2009,7 @@ std::vector<Keybinds::HoldOnly> Keybinds::HoldOnlyActions(const std::vector<Acti
     return out;
 }
 
-std::string Keybinds::MarkHoldOnly(const fs::path& aMerged, const std::vector<HoldOnly>& aHoldOnly, bool aLive, std::vector<EventRule>& aRules,
+std::string Keybinds::MarkHoldOnly(const fs::path& aMerged, const std::vector<HoldOnly>& aHoldOnly, std::vector<EventRule>& aRules,
                                    const LogFn& aLog)
 {
     aRules.clear();
@@ -1605,6 +2018,7 @@ std::string Keybinds::MarkHoldOnly(const fs::path& aMerged, const std::vector<Ho
     pugi::xml_document doc;
     if (!doc.load_file(aMerged.c_str()))
         return {};
+    SplitVehicleItems(doc);
     auto bindings = doc.child("bindings");
 
     // What each action reacts to, and which actions a mapping feeds during play.
@@ -1755,7 +2169,7 @@ std::string Keybinds::MarkHoldOnly(const fs::path& aMerged, const std::vector<Ho
         // The actions it shares a key with give up the hold on that device. Sprint (Toggle) starts on the
         // press, which the game sends before the hold completes (holding would sprint, then slide): it
         // gets nothing from that device, and the scripts toggle sprint when the key is let go before the
-        // hold (Tap.reds). With aLive every action that could share the key gets this set up now, at its
+        // hold (Tap.reds). Every action that could share the key gets this set up now, at its
         // own events while unshared, so a key shared later counts at once (UpdateHoldOnly switches it).
         // Prompt actions keep their hold: the (Hold) action gives way while their prompt shows.
         auto setUp = [&](const std::string& aOther) -> EventRule* {
@@ -1790,11 +2204,8 @@ std::string Keybinds::MarkHoldOnly(const fs::path& aMerged, const std::vector<Ho
             return &r;
         };
         std::set<std::string> candidates;
-        if (aLive)
-        {
-            for (const auto& [mapping, acts] : feeds)
-                candidates.insert(acts.begin(), acts.end());
-        }
+        for (const auto& [mapping, acts] : feeds)
+            candidates.insert(acts.begin(), acts.end());
         std::set<std::string> fedBy[2]; // keyboard, controller
         for (bool pad : {false, true})
         {
@@ -1878,6 +2289,7 @@ std::string Keybinds::MarkShareable(const std::string& aXml, const std::set<std:
     pugi::xml_document doc;
     if (!doc.load_string(aXml.c_str()))
         return {};
+    SplitVehicleItems(doc);
     auto bindings = doc.child("bindings");
     std::map<std::string, pugi::xml_node> contexts;
     for (auto context : bindings.children("context"))
@@ -1954,6 +2366,7 @@ ContextIndex ReadContextIndex(const fs::path& aContexts)
     pugi::xml_document doc;
     if (!doc.load_file(aContexts.c_str()))
         return out;
+    SplitVehicleItems(doc);
     std::map<std::string, pugi::xml_node> contexts;
     for (auto context : doc.child("bindings").children("context"))
     {
@@ -2090,12 +2503,13 @@ Keybinds::SharedKeys Keybinds::Conflicts(const fs::path& aContexts, const std::v
     std::vector<bool> raw(aEntries.size());
     for (std::size_t i = 0; i < aEntries.size(); ++i)
     {
-        raw[i] = aEntries[i].mappings.empty();
+        raw[i] = aEntries[i].mappings.empty() && aEntries[i].actions.empty();
         for (const auto& m : aEntries[i].mappings)
         {
             const auto& fed = Fed(index, m);
             actions[i].insert(fed.begin(), fed.end());
         }
+        actions[i].insert(aEntries[i].actions.begin(), aEntries[i].actions.end());
     }
 
     // Where each entry acts: the game's sections (its Settings contexts: on foot, vehicle, menus).
@@ -2214,6 +2628,7 @@ std::string Keybinds::AddClassicDodge(const std::string& aXml, const std::string
     pugi::xml_document doc;
     if (!doc.load_string(aXml.c_str()))
         return {};
+    SplitVehicleItems(doc);
     bool changed = false;
     for (auto context : doc.child("bindings").children("context"))
     {
@@ -2237,6 +2652,217 @@ std::string Keybinds::AddClassicDodge(const std::string& aXml, const std::string
     return out.str();
 }
 
+std::pair<std::size_t, std::size_t> Keybinds::OptInExceptionCounts()
+{
+    return {g_optInBlacklist.size(), g_optInWhitelist.size()};
+}
+
+std::vector<std::string> Keybinds::BlacklistedEntries()
+{
+    std::vector<std::string> out;
+    for (const auto& n : g_optInBlacklist)
+    {
+        out.push_back(kKeyPrefix + n);
+        out.push_back(kPadPrefix + n);
+    }
+    return out;
+}
+
+bool Keybinds::HoldTaps(const std::string& aAction)
+{
+    return std::any_of(std::begin(kTapActions), std::end(kTapActions), [&](const char* t) { return aAction == t; });
+}
+
+std::string Keybinds::StandardHold(const std::string& aXml, const std::vector<Action>& aActions)
+{
+    pugi::xml_document doc;
+    if (!doc.load_string(aXml.c_str()))
+        return {};
+    std::map<std::string, std::string> timeouts;
+    for (auto h : doc.child("bindings").children("hold"))
+        timeouts[h.attribute("action").as_string()] = h.attribute("timeout").as_string();
+    double common = 0;
+    std::string found;
+    for (const auto& a : aActions)
+    {
+        if (a.holdOption.empty() || !a.holdShare || !a.holdOf.empty())
+            continue;
+        for (const auto& act : a.gameActions)
+        {
+            auto t = timeouts.find(act);
+            if (t == timeouts.end())
+                continue;
+            const auto& text = t->second;
+            double seconds = 0;
+            auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), seconds);
+            if (ec != std::errc() || end != text.data() + text.size() || !std::isfinite(seconds) || seconds <= 0 ||
+                (!found.empty() && seconds != common))
+                return {};
+            common = seconds;
+            found = text;
+        }
+    }
+    return found;
+}
+
+std::string Keybinds::AddHoldAliases(const std::string& aXml, const std::vector<Action>& aActions, const std::string& aHold)
+{
+    pugi::xml_document doc;
+    if (!doc.load_string(aXml.c_str()))
+        return {};
+    auto bindings = doc.child("bindings");
+    std::set<std::string> held;
+    bool changed = false;
+    for (const auto& a : aActions)
+    {
+        if (a.pad || a.mappings.empty())
+            continue;
+        for (bool hold : {true, false})
+        {
+            if (hold && aHold.empty())
+                continue;
+            for (const auto& original : hold ? a.holdOf : a.toggleOf)
+            {
+                auto alias = std::string(hold ? kHoldPrefix : kTogglePrefix) + original;
+                for (auto context : bindings.children("context"))
+                {
+                    if (!IsLiveContext(context.attribute("name").as_string()) ||
+                        !context.find_child_by_attribute("action", "name", original.c_str()))
+                        continue;
+                    auto added = context.append_child("action");
+                    added.append_attribute("name") = alias.c_str();
+                    added.append_attribute("map") = a.mappings[0].c_str();
+                    changed = true;
+                }
+                if (hold && held.insert(alias).second)
+                {
+                    auto h = bindings.append_child("hold");
+                    h.append_attribute("action") = alias.c_str();
+                    h.append_attribute("timeout") = aHold.c_str();
+                }
+            }
+        }
+    }
+    if (!changed)
+        return {};
+    std::ostringstream out;
+    doc.save(out, "    ");
+    return out.str();
+}
+
+std::string Keybinds::AddVehicleDraw(const std::string& aXml)
+{
+    pugi::xml_document doc;
+    if (!doc.load_string(aXml.c_str()) || !SplitVehicleItems(doc))
+        return {};
+    std::ostringstream out;
+    doc.save(out, "    ");
+    return out.str();
+}
+
+std::map<std::string, std::vector<std::pair<std::string, std::string>>> Keybinds::HoldHintPartners(
+    const fs::path& aMappings, const fs::path& aContexts,
+    const std::map<std::string, std::map<std::string, std::string>>& aGameKeys)
+{
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> out;
+    pugi::xml_document contexts, mappings;
+    if (!contexts.load_file(aContexts.c_str()) || !mappings.load_file(aMappings.c_str()))
+        return out;
+    // The game's hold actions and the mappings each action is on.
+    std::set<std::string> holds;
+    std::map<std::string, std::set<std::string>> mappingsOf;
+    std::function<void(pugi::xml_node)> walk = [&](pugi::xml_node aNode) {
+        for (auto child : aNode.children())
+        {
+            std::string tag = child.name();
+            if (tag == "hold")
+                holds.insert(child.attribute("action").as_string());
+            else if (tag == "action" && std::string(aNode.name()) == "context")
+                mappingsOf[child.attribute("name").as_string()].insert(child.attribute("map").as_string());
+            else
+                walk(child);
+        }
+    };
+    walk(contexts);
+    // Keyboard keys of each mapping as bound now: a rebindable key takes the player's key.
+    auto bound = [&](const std::string& aOption) -> std::string {
+        auto ui = aGameKeys.find("/key_bindings/SettingsUI");
+        if (ui != aGameKeys.end())
+        {
+            if (auto k = ui->second.find(aOption); k != ui->second.end())
+                return k->second;
+        }
+        for (const auto& [group, keys] : aGameKeys)
+        {
+            if (auto k = keys.find(aOption); k != keys.end())
+                return k->second;
+        }
+        return {};
+    };
+    // mapping -> keyboard keys, each with whether the player moved it there (a rebind, not the game's own key)
+    std::map<std::string, std::map<std::string, bool>> keysOf;
+    for (auto mapping : mappings.child("bindings").children("mapping"))
+    {
+        auto& keys = keysOf[mapping.attribute("name").as_string()];
+        for (auto button : mapping.children("button"))
+        {
+            std::string id = button.attribute("id").as_string();
+            if (id.rfind("IK_Pad", 0) == 0 || id.rfind("IK_Touch", 0) == 0)
+                continue;
+            auto key = id;
+            if (auto ui = button.attribute("overridableUI"))
+            {
+                // The mappings copy names a game option's keyboard row MKKey_<option>; the option keeps its key.
+                std::string option = ui.as_string();
+                if (option.rfind(kKeyPrefix, 0) == 0)
+                    option.erase(0, std::string(kKeyPrefix).size());
+                auto now = bound(option);
+                if (!now.empty())
+                    key = now;
+            }
+            if (key.empty() || key == "IK_None" || key.find("Mouse") != std::string::npos)
+                continue;
+            keys[key] = keys[key] || key != id;
+        }
+    }
+    for (const auto& hold : holds)
+    {
+        auto own = mappingsOf.find(hold);
+        if (own == mappingsOf.end())
+            continue;
+        std::vector<std::string> ownMappings(own->second.begin(), own->second.end());
+        std::map<std::string, bool> keys;
+        for (const auto& m : ownMappings)
+        {
+            for (const auto& [k, moved] : keysOf[m])
+                keys[k] = keys[k] || moved;
+        }
+        if (keys.empty())
+            continue;
+        std::set<std::pair<std::string, std::string>> partners;
+        for (const auto& [mapping, mappingKeys] : keysOf)
+        {
+            if (own->second.contains(mapping))
+                continue;
+            for (const auto& [key, moved] : mappingKeys)
+            {
+                auto other = keys.find(key);
+                // The game's default shared keys keep their vanilla behavior.
+                if (other == keys.end() || !(moved || other->second) || !ActTogether(aContexts, ownMappings, {mapping}))
+                    continue;
+                for (const auto& action : FedActions(aContexts, {mapping}))
+                {
+                    if (action != hold)
+                        partners.emplace(action, key);
+                }
+            }
+        }
+        if (!partners.empty())
+            out[hold] = {partners.begin(), partners.end()};
+    }
+    return out;
+}
+
 std::map<std::string, std::vector<std::string>> Keybinds::OptionMappings(const fs::path& aMappings)
 {
     std::map<std::string, std::vector<std::string>> out;
@@ -2250,6 +2876,22 @@ std::map<std::string, std::vector<std::string>> Keybinds::OptionMappings(const f
             if (auto ui = button.attribute("overridableUI"))
                 out[ui.as_string()].push_back(mapping.attribute("name").as_string());
         }
+    }
+    return out;
+}
+
+std::vector<bool> Keybinds::GroupDevices(const std::string& aXml)
+{
+    std::vector<bool> out;
+    pugi::xml_document doc;
+    if (!doc.load_string(aXml.c_str()))
+        return out;
+    for (auto group : doc.child("bindings").children("buttonGroup"))
+    {
+        bool pad = false;
+        for (auto b : group.children("button"))
+            pad = pad || IsPad(b.attribute("id").as_string());
+        out.push_back(pad);
     }
     return out;
 }

@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <map>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <sstream>
@@ -40,7 +41,7 @@ fs::path g_settingsRead;  // what the game reads: UserSettings.json with the mod
 fs::path g_settingsWrite; // what the game writes, split back into UserSettings.json and keys.json
 fs::path g_mappings;      // what the game reads: Input Loader's merged mappings, single keys made rebindable
 fs::path g_contexts;      // what the game reads: Input Loader's merged contexts, hold-only actions added
-fs::path g_merged;        // Input Loader's merged contexts, as the game opened them
+bool g_contextsReady = false;
 std::vector<Keybinds::HoldOnly> g_holdOnly; // hold-only actions the session started with
 std::vector<Keybinds::EventRule> g_rules;   // the accepted event rules applied
 std::string g_scheme;     // controller scheme at startup (Legacy, Agile, Alternative)
@@ -57,8 +58,12 @@ bool g_collected = false;
 std::vector<Keybinds::Action> g_actions;
 std::map<std::string, std::string> g_loaded;    // key each action got at startup
 std::map<std::string, std::string> g_current;   // key each action has now
+std::atomic<int32_t> g_holdVersion = 0; // changes with g_holdLive, see Native_HoldRulesVersion
 bool g_holdAll = false;   // the (Hold) actions have their hold rule also while unshared, see HoldOnlyActions
 std::vector<Keybinds::HoldOnly> g_holdLive; // controller sharing as the buttons are now, see UpdateHoldOnly
+std::map<std::string, std::vector<std::pair<std::string, std::string>>> g_hintPartners; // menu hold action -> actions on its key, see HoldHintPartners
+std::map<std::string, int> g_hintShown; // menu hold action -> its hints on screen
+int32_t g_hintGeneration = 1;          // counts the clears of g_hintShown (session ends)
 bool g_crouchTap = false; // Dynamic scheme: crouch's controller events follow its button, see UpdateCrouchTap
 std::map<std::string, std::string> g_announced; // combination changes the player was told about
 
@@ -82,6 +87,12 @@ void Log(const std::string& aMessage)
 {
     if (g_sdk)
         g_sdk->logger->Info(g_handle, aMessage.c_str());
+}
+
+void LogError(const std::string& aMessage)
+{
+    if (g_sdk)
+        g_sdk->logger->Error(g_handle, aMessage.c_str());
 }
 
 fs::path ModulePath(HMODULE aModule)
@@ -142,6 +153,9 @@ bool IsContextsFile(LPCWSTR aPath)
 
 // Builds the merged options.json next to the Input Loader cache. Returns false to let the
 // game read its own file.
+bool PrepareContexts(const fs::path& aMerged, const std::vector<Keybinds::Action>& actions, const std::string& standard);
+fs::path ContextsPath();
+
 bool Generate(const fs::path& aBase)
 {
     std::lock_guard collecting(g_collectMutex);
@@ -165,6 +179,21 @@ bool Generate(const fs::path& aBase)
         try
         {
             actions = Keybinds::Collect(g_root, base, g_scheme, Log);
+            const bool events = AcceptedEvents::Active();
+            const auto contexts = ContextsPath();
+            const auto standard = events ? Keybinds::StandardHold(ReadFile(contexts), actions) : std::string();
+            if (standard.empty())
+            {
+                if (events)
+                    Log("No common positive hold time found; omitting the opt-in (Hold) entries");
+                std::erase_if(actions, [](const auto& a) { return !a.holdOf.empty(); });
+            }
+            if (!events)
+            {
+                std::erase_if(actions, [](const auto& a) { return !a.toggleOf.empty(); });
+                for (auto& a : actions)
+                    a.holdShare = false;
+            }
             // A keyboard entry of a game option starts with the option's key until it is saved here
             // (the player's binds from before, or from without this mod).
             auto game = Keybinds::GameKeys(g_settings);
@@ -179,6 +208,24 @@ bool Generate(const fs::path& aBase)
                 if (key != group->second.end() && key->second != "None")
                     a.current = key->second;
             }
+            // Draw Weapon in a vehicle was Switch Item's key before this entry: it starts with that one.
+            {
+                auto saved = UserSettings::SavedKeys(g_store);
+                std::string switchKey;
+                for (const auto& a : actions)
+                {
+                    if (a.name == std::string(Keybinds::kKeyPrefix) + "switchItem")
+                    {
+                        auto own = saved.find(a.name);
+                        switchKey = own != saved.end() ? own->second : a.current;
+                    }
+                }
+                for (auto& a : actions)
+                {
+                    if (a.name == std::string(Keybinds::kKeyPrefix) + Keybinds::kVehicleDrawOption && !switchKey.empty())
+                        a.current = switchKey;
+                }
+            }
             Rcf::Apply(g_root, actions, Log);
             for (auto& a : NativeSettings::Read(g_root))
             {
@@ -192,8 +239,16 @@ bool Generate(const fs::path& aBase)
                     return va && !vb;
                 return a.section < b.section;
             });
+            g_contextsReady = PrepareContexts(contexts, actions, standard);
+            if (!g_contextsReady)
+            {
+                std::erase_if(actions, [](const auto& a) { return !a.holdOf.empty() || !a.toggleOf.empty(); });
+                for (auto& a : actions)
+                    a.holdShare = false;
+            }
             UserSettings::DropUnrecordedSchemeKeys(g_store, actions, Log);
             UserSettings::MoveToSchemes(g_store, actions, Log);
+            UserSettings::DropKeys(g_store, Keybinds::BlacklistedEntries(), Log);
         }
         catch (const std::exception& e)
         {
@@ -252,6 +307,32 @@ void EnsureCollected();
 
 fs::path ContextsPath();
 
+std::string KeyName(int aVk);
+
+// The virtual key of a keyboard or mouse key name (IK_LShift, IK_Mouse4), 0 if none.
+int VirtualKey(const std::string& aName)
+{
+    if (aName == "IK_Alt")
+        return VK_MENU;
+    for (int vk = 1; vk < 256; ++vk)
+    {
+        if (KeyName(vk) == aName)
+            return vk;
+    }
+    return 0;
+}
+
+// The EInputKey value of a key name, 0 if none.
+uint16_t InputKey(const std::string& aName)
+{
+    for (const auto& [value, name] : InputKeyNames::kAll)
+    {
+        if (aName == name)
+            return static_cast<uint16_t>(value);
+    }
+    return 0;
+}
+
 // Input Loader's merged mappings with the single-key mod mappings marked rebindable. Returns
 // false to let the game read the file as it is.
 bool GenerateMappings(LPCWSTR aMerged)
@@ -267,17 +348,40 @@ bool GenerateMappings(LPCWSTR aMerged)
             actions = g_actions;
         }
         std::vector<Keybinds::ComboHint> hints;
-        auto marked = Keybinds::MarkRebindable(aMerged, actions, UserSettings::SavedKeys(g_store), Log, &hints);
+        // A keyboard combination is written only when the event filter can gate its second key, which it
+        // does for the actions on the mapping: none if the contexts can't be read.
+        auto maps = Keybinds::ContextMaps(ContextsPath());
+        auto gate = [&maps](const std::string& aMapping, const std::string& aModifier, const std::string& aKey) {
+            return AcceptedEvents::Active() && maps.contains(aMapping) && VirtualKey(aModifier) && InputKey(aKey);
+        };
+        auto marked = Keybinds::MarkRebindable(aMerged, actions, UserSettings::SavedKeys(g_store), Log, &hints, gate);
+        if (!marked.empty())
+        {
+            ok = UserSettings::WriteFile(g_mappings, marked);
+            if (!ok)
+                Log("Could not write " + g_mappings.string());
+        }
+        // The device of a key combination's events (see AcceptedEvents::SetGroups), from the file the game reads.
+        AcceptedEvents::SetGroups(Keybinds::GroupDevices(ok ? marked : ReadFile(aMerged)));
+        if (!ok)
+            return;
         // Hints of actions on a key combination show its main key (see KeyIcons).
         std::vector<KeyIcons::Combo> combos;
+        std::set<std::pair<std::string, bool>> hinted; // the hints show an action's first combination per device
+        std::vector<AcceptedEvents::KeyCombo> keyCombos;
         for (const auto& c : Keybinds::ComboActions(ContextsPath(), hints))
-            combos.push_back({c.action, c.pad, c.key, c.modifier});
+        {
+            if (hinted.insert({c.action, c.pad}).second)
+                combos.push_back({c.action, c.pad, c.key, c.modifier});
+            // Every keyboard combination of the action is gated (MarkRebindable wrote only known keys).
+            if (!c.pad)
+                keyCombos.push_back({c.action, InputKey(c.key), VirtualKey(c.modifier)});
+        }
+        // Only once the game reads the copy with the combinations' rows.
         KeyIcons::SetCombos(combos);
-        if (marked.empty())
-            return;
-        ok = UserSettings::WriteFile(g_mappings, marked);
-        if (!ok)
-            Log("Could not write " + g_mappings.string());
+        AcceptedEvents::SetKeyCombos(keyCombos);
+        if (!keyCombos.empty())
+            Log("Key combinations: " + std::to_string(keyCombos.size()) + " actions on a held key");
     });
     return ok;
 }
@@ -285,7 +389,7 @@ bool GenerateMappings(LPCWSTR aMerged)
 // Input Loader's merged input contexts, as the game opened them.
 fs::path ContextsPath()
 {
-    return g_merged.empty() ? g_root / "r6" / "cache" / "inputContexts.xml" : fs::path(g_merged);
+    return g_root / "r6" / "cache" / "inputContexts.xml";
 }
 
 // The controller side of ToggleCrouch's rule while no (Hold) action shares its button. A rule for sharing
@@ -339,7 +443,7 @@ void UpdateHoldOnly()
         actions = g_actions;
         current = g_current;
     }
-    auto live = Keybinds::HoldOnlyActions(actions, current, true, ContextsPath());
+    auto live = Keybinds::HoldOnlyActions(actions, current, ContextsPath());
     for (const auto& h : live)
     {
         // Only actions set up at startup (one with accepted events of its own was left alone).
@@ -366,85 +470,152 @@ void UpdateHoldOnly()
     }
     std::lock_guard lock(g_mutex);
     g_holdLive = std::move(live);
+    ++g_holdVersion;
+}
+
+// The keys the "(Hold)" entries have now, for the press of another action on them (see AcceptedEvents).
+void UpdateHoldKeys()
+{
+    std::vector<uint16_t> keys;
+    {
+        std::lock_guard lock(g_mutex);
+        for (const auto& a : g_actions)
+        {
+            auto key = g_current.find(a.name);
+            if (a.holdOf.empty() || key == g_current.end())
+                continue;
+            for (const auto& [id, text] : InputKeyNames::kAll)
+            {
+                if (key->second == text && id > 0 && std::find(keys.begin(), keys.end(), id) == keys.end())
+                    keys.push_back(static_cast<uint16_t>(id));
+            }
+        }
+    }
+    AcceptedEvents::SetHoldKeys(keys);
 }
 
 // Input Loader's merged contexts with the hold-only actions marked. Returns false to let the game
 // read the file as it is. The decisions also go to AcceptedEvents, which keeps the long press to the
 // device whose button is shared.
-bool GenerateContexts(LPCWSTR aMerged)
+bool PrepareContexts(const fs::path& aMerged, const std::vector<Keybinds::Action>& actions, const std::string& standard)
 {
-    static std::once_flag once;
-    static bool ok = false;
-    std::call_once(once, [&] {
-        g_merged = aMerged;
-        EnsureCollected();
-        std::vector<Keybinds::Action> actions;
-        {
-            std::lock_guard lock(g_mutex);
-            actions = g_actions;
-        }
-        // With the per-device event lists, the hold rule is set up for every (Hold) action that may
-        // share a button, so the controller side can follow the buttons during play.
-        g_holdAll = AcceptedEvents::Active();
-        g_holdOnly = Keybinds::HoldOnlyActions(actions, UserSettings::SavedKeys(g_store), g_holdAll, fs::path(aMerged));
+    // With the per-device event lists, the hold rule is set up for every (Hold) action that may
+    // share a button, so the controller side can follow the buttons during play.
+    std::vector<Keybinds::HoldOnly> holdOnly;
+    bool events = AcceptedEvents::Active();
+    if (events)
+        holdOnly = Keybinds::HoldOnlyActions(actions, UserSettings::SavedKeys(g_store), aMerged);
 #ifdef MKM_TEST
-        // Test builds: a file next to the copies turns the hold-only rule off, to compare.
-        std::error_code ec;
-        if (fs::exists(g_contexts.parent_path() / "test-no-holdonly", ec))
-        {
-            Log("TEST: hold-only off");
-            g_holdOnly.clear();
-        }
+    // Test builds: a file next to the copies turns the hold-only rule off, to compare.
+    std::error_code ec;
+    if (fs::exists(g_contexts.parent_path() / "test-no-holdonly", ec))
+    {
+        Log("TEST: hold-only off");
+        holdOnly.clear();
+    }
 #endif
-        std::vector<Keybinds::EventRule> rules;
-        auto marked = Keybinds::MarkHoldOnly(aMerged, g_holdOnly, g_holdAll, rules, Log);
-        // The Dynamic scheme's crouch (see UpdateCrouchTap), set up on every scheme: the scheme can change during
-        // play. It sets the controller side of ToggleCrouch's rule, also when the rule is one for sharing.
-        bool crouchTap = std::any_of(actions.begin(), actions.end(), [](const auto& a) {
-            return a.scheme && a.name == std::string(Keybinds::kPadPrefix) + "crouchToggle";
-        });
-        if (crouchTap && std::none_of(rules.begin(), rules.end(), [](const auto& r) { return r.action == "ToggleCrouch"; }))
-            rules.push_back({"ToggleCrouch", Keybinds::EventMode::Keep, Keybinds::EventMode::Keep});
-        AcceptedEvents::Set(rules);
-        g_rules = rules;
+    std::vector<Keybinds::EventRule> rules;
+    auto marked = Keybinds::MarkHoldOnly(aMerged, holdOnly, rules, Log);
+    // The Dynamic scheme's crouch (see UpdateCrouchTap), set up on every scheme: the scheme can change during
+    // play. It sets the controller side of ToggleCrouch's rule, also when the rule is one for sharing.
+    bool crouchTap = std::any_of(actions.begin(), actions.end(), [](const auto& a) {
+        return a.scheme && a.name == std::string(Keybinds::kPadPrefix) + "crouchToggle";
+    });
+    if (events && crouchTap && std::none_of(rules.begin(), rules.end(), [](const auto& r) { return r.action == "ToggleCrouch"; }))
+        rules.push_back({"ToggleCrouch", Keybinds::EventMode::Keep, Keybinds::EventMode::Keep});
+    // The "(Hold)" entries' aliases, see Keybinds::kHoldPrefix, with the game's (Hold) time; the "(Toggle)"
+    // entries' aliases, see Keybinds::kTogglePrefix.
+    std::vector<AcceptedEvents::AliasOf> aliases;
+    {
+        int holds = 0, toggles = 0;
+        for (const auto& a : actions)
         {
-            std::lock_guard lock(g_mutex);
-            g_crouchTap = crouchTap;
-        }
-        UpdateCrouchTap();
-        // The menu lets the (Hold) bindings share their key.
-        auto shareable = Keybinds::MarkShareable(marked.empty() ? ReadFile(aMerged) : marked,
-                                                 Keybinds::ShareableActions(actions), Log);
-        if (!shareable.empty())
-            marked = shareable;
-        // Classic scheme: the scripts count the dodge's double tap, see Keybinds::AddClassicDodge. Added on
-        // every scheme: the Classic copy of the mapping is only in use on Classic, and the scheme can change.
-        {
-            auto dodge = std::find_if(actions.begin(), actions.end(), [](const auto& a) {
-                return a.scheme && a.name == std::string(Keybinds::kPadPrefix) + "dodgeDash";
-            });
-            auto legacy = dodge == actions.end() ? std::string() : [&] {
-                for (const auto& m : dodge->mappings)
-                {
-                    if (m.size() > 7 && m.compare(m.size() - 7, 7, "_Legacy") == 0)
-                        return m;
-                }
-                return std::string();
-            }();
-            if (!legacy.empty())
+            if (a.pad)
+                continue;
+            for (bool hold : {true, false})
             {
-                auto added = Keybinds::AddClassicDodge(marked.empty() ? ReadFile(aMerged) : marked, legacy);
-                if (!added.empty())
-                    marked = added;
+                if (hold && standard.empty())
+                    continue;
+                for (const auto& o : hold ? a.holdOf : a.toggleOf)
+                {
+                    auto alias = std::string(hold ? Keybinds::kHoldPrefix : Keybinds::kTogglePrefix) + o;
+                    if (std::any_of(aliases.begin(), aliases.end(), [&](const auto& p) { return p.alias == alias; }))
+                        continue;
+                    auto kind = !hold         ? AcceptedEvents::AliasKind::Toggle
+                                : a.holdTaps ? AcceptedEvents::AliasKind::Tap
+                                             : AcceptedEvents::AliasKind::Through;
+                    aliases.push_back({alias, o, kind});
+                    ++(hold ? holds : toggles);
+                    Log(std::string(hold ? "(Hold) alias " : "(Toggle) alias ") + alias + ": " +
+                        (kind == AcceptedEvents::AliasKind::Tap ? "tap" : kind == AcceptedEvents::AliasKind::Through
+                                                                              ? "press through"
+                                                                              : "latch"));
+                }
             }
         }
-        if (marked.empty())
-            return;
-        ok = UserSettings::WriteFile(g_contexts, marked);
-        if (!ok)
-            Log("Could not write " + g_contexts.string());
-    });
-    return ok;
+        if (!aliases.empty())
+            Log(std::to_string(holds) + " (Hold) aliases (" + standard + " s), " + std::to_string(toggles) +
+                " (Toggle) aliases");
+    }
+    // The menu lets the (Hold) bindings share their key.
+    auto shareable = Keybinds::MarkShareable(marked.empty() ? ReadFile(aMerged) : marked,
+                                             Keybinds::ShareableActions(actions), Log);
+    if (!shareable.empty())
+        marked = shareable;
+    // Classic scheme: the scripts count the dodge's double tap, see Keybinds::AddClassicDodge. Added on
+    // every scheme: the Classic copy of the mapping is only in use on Classic, and the scheme can change.
+    {
+        auto dodge = std::find_if(actions.begin(), actions.end(), [](const auto& a) {
+            return a.scheme && a.name == std::string(Keybinds::kPadPrefix) + "dodgeDash";
+        });
+        auto legacy = dodge == actions.end() ? std::string() : [&] {
+            for (const auto& m : dodge->mappings)
+            {
+                if (m.size() > 7 && m.compare(m.size() - 7, 7, "_Legacy") == 0)
+                    return m;
+            }
+            return std::string();
+        }();
+        if (!legacy.empty())
+        {
+            auto added = Keybinds::AddClassicDodge(marked.empty() ? ReadFile(aMerged) : marked, legacy);
+            if (!added.empty())
+                marked = added;
+        }
+    }
+    // The "(Hold)" and "(Toggle)" entries' aliases next to their actions, before the vehicle split copies
+    // contexts.
+    if (!aliases.empty())
+    {
+        auto added = Keybinds::AddHoldAliases(marked.empty() ? ReadFile(aMerged) : marked, actions, standard);
+        if (added.empty())
+            return false;
+        marked = std::move(added);
+    }
+    // Draw Weapon in a vehicle on a key of its own (the steps above split it already when they changed
+    // anything).
+    {
+        auto split = Keybinds::AddVehicleDraw(marked.empty() ? ReadFile(aMerged) : marked);
+        if (!split.empty())
+            marked = split;
+    }
+    if (marked.empty())
+        return false;
+    if (!UserSettings::WriteFile(g_contexts, marked))
+    {
+        Log("Could not write " + g_contexts.string());
+        return false;
+    }
+    AcceptedEvents::Set(rules);
+    AcceptedEvents::SetHoldAliases(aliases);
+    {
+        std::lock_guard lock(g_mutex);
+        g_holdOnly = std::move(holdOnly);
+        g_rules = std::move(rules);
+        g_holdAll = events;
+        g_crouchTap = events && crouchTap;
+    }
+    return true;
 }
 
 // Only the game's own settings file, not other files with the same name.
@@ -459,9 +630,18 @@ bool IsUserSettingsFile(LPCWSTR aPath)
     return aPath && !settings.empty() && wcslen(aPath) == settings.size() && EndsWith(aPath, settings);
 }
 
+// A complete settings write is waiting to be split (a destination could not be written): retried from the
+// per-frame update every 2 s until it commits. The game only keeps its settings in memory meanwhile, as it does
+// when its own write fails.
+std::atomic<bool> g_splitPending = false;
+int g_splitRetries = 0;
+// Controller keys the store could not take (StoreGamePadKeys), retried the same way (under g_writeMutex).
+std::vector<UserSettings::StoredKey> g_padPending;
+std::atomic<bool> g_padWaiting = false;
+
 // Moves what the game wrote into UserSettings.json and keys.json. The file can still be
-// incomplete right after the handle closes, so this retries briefly.
-void SplitWrittenSettings()
+// incomplete right after the handle closes, so this retries briefly (aAttempts).
+void SplitWrittenSettings(int aAttempts = 20)
 {
     std::map<std::string, std::string> defaults;
     std::map<std::string, std::pair<std::string, std::string>> mirror;
@@ -470,25 +650,67 @@ void SplitWrittenSettings()
         for (const auto& a : g_actions)
         {
             defaults[a.name] = a.defaultKey;
-            if (a.name.rfind(Keybinds::kKeyPrefix, 0) == 0)
+            // Not Draw Weapon in a vehicle: the game has no such option without this mod, and an unknown
+            // option in UserSettings.json resets every setting.
+            if (a.name.rfind(Keybinds::kKeyPrefix, 0) == 0 && !a.gameOption.empty() &&
+                a.gameOption != Keybinds::kVehicleDrawOption)
                 mirror[a.name] = {a.gameGroup, a.gameOption};
         }
     }
     std::error_code exists;
-    for (int attempt = 0; attempt < 20 && fs::exists(g_settingsWrite, exists); ++attempt)
+    for (int attempt = 0; attempt < aAttempts && fs::exists(g_settingsWrite, exists); ++attempt)
     {
         if (UserSettings::Split(g_settingsWrite, g_settings, g_store, Log, defaults, mirror))
         {
-            std::error_code ec;
-            fs::remove(g_settingsWrite, ec);
+            if (!UserSettings::Archive(g_settingsWrite))
+                Log("Could not archive " + g_settingsWrite.string());
+            if (g_splitPending.exchange(false))
+                Log("Saved the settings the game wrote after " + std::to_string(g_splitRetries) + " retries");
+            g_splitRetries = 0;
             return;
         }
-        Sleep(25);
+        if (attempt + 1 < aAttempts)
+            Sleep(25);
     }
-    if (!fs::exists(g_settingsWrite, exists))
+    if (!fs::exists(g_settingsWrite, exists) || !UserSettings::HasCompleteWrite(g_settingsWrite))
         return;
-    Log("Could not split the settings the game wrote (" + g_settingsWrite.string() +
-        "), will retry at next launch");
+    if (!g_splitPending.exchange(true))
+        LogError("Could not save the settings the game wrote: " + g_store.string() + " or " + g_settings.string() +
+                 " cannot be written. They are kept in " + g_settingsWrite.string() + " and saved once writable.");
+    else
+        ++g_splitRetries;
+}
+
+// Per frame: the pending split, every 2 s, while no write of the game is open.
+void RetryPendingSplit()
+{
+    static ULONGLONG next = 0;
+    if (!g_splitPending && !g_padWaiting)
+        return;
+    auto now = GetTickCount64();
+    if (now < next)
+        return;
+    next = now + 2000;
+    std::unique_lock lock(g_writeMutex, std::try_to_lock);
+    if (!lock || !g_writeHandles.empty())
+        return;
+    Busy busy;
+    if (!g_padPending.empty() && UserSettings::StoreGamePadKeys(g_store, g_padPending, Log))
+    {
+        Log("Saved the controller keys after a failed write");
+        g_padPending.clear();
+    }
+    g_padWaiting = !g_padPending.empty();
+    if (!g_splitPending)
+        return;
+    try
+    {
+        SplitWrittenSettings(1);
+    }
+    catch (const std::exception& e)
+    {
+        LogError(std::string("Could not save the settings the game wrote: ") + e.what());
+    }
 }
 
 // The copy to open in place of a file the game reads, or null to open the file itself.
@@ -513,7 +735,10 @@ const fs::path* Served(LPCWSTR aName)
         return nullptr;
     }
     if (IsContextsFile(aName))
-        return GenerateContexts(aName) ? &g_contexts : nullptr;
+    {
+        EnsureCollected();
+        return g_contextsReady ? &g_contexts : nullptr;
+    }
     if (IsMappingsFile(aName))
         return GenerateMappings(aName) ? &g_mappings : nullptr;
     if (IsOptionsFile(aName) && Generate(aName))
@@ -541,10 +766,23 @@ HANDLE WINAPI CreateFileW_Hook(LPCWSTR aName, DWORD aAccess, DWORD aShare, LPSEC
         if (!IsUserSettingsFile(aName))
             return g_createFileW(aName, aAccess, aShare, aSec, aDisp, aFlags, aTemplate);
         // Split into UserSettings.json and keys.json when the game closes the file.
+        Busy busy;
+        std::lock_guard lock(g_writeMutex);
+        if (g_writeHandles.empty() && UserSettings::HasCompleteWrite(g_settingsWrite))
+        {
+            SplitWrittenSettings();
+            // Still pending: the game's new write holds every setting the old one held, newer. The old one is
+            // kept as .last; the new one is split once the destinations are writable.
+            if (UserSettings::HasCompleteWrite(g_settingsWrite) && !UserSettings::Archive(g_settingsWrite))
+            {
+                LogError("Could not keep the previous settings write aside, the game's settings write is refused");
+                SetLastError(ERROR_SHARING_VIOLATION);
+                return INVALID_HANDLE_VALUE;
+            }
+        }
         HANDLE h = g_createFileW(g_settingsWrite.c_str(), aAccess, aShare, aSec, aDisp, aFlags, aTemplate);
         if (h != INVALID_HANDLE_VALUE)
         {
-            std::lock_guard lock(g_writeMutex);
             g_writeHandles.insert(h);
             g_writeCount = static_cast<int>(g_writeHandles.size());
         }
@@ -579,28 +817,30 @@ BOOL WINAPI CloseHandle_Hook(HANDLE aHandle)
 {
     if (!g_closeHandle)
         return CloseHandle_Direct(aHandle);
-    bool lastWrite = false;
     // Nearly every close in the process comes through here: no lock unless a settings write is open.
     if (g_writeCount > 0 && !t_busy)
     {
-        std::lock_guard lock(g_writeMutex);
-        lastWrite = g_writeHandles.erase(aHandle) > 0 && g_writeHandles.empty();
-        g_writeCount = static_cast<int>(g_writeHandles.size());
-    }
-    BOOL result = g_closeHandle(aHandle);
-    if (lastWrite)
-    {
-        try
+        std::unique_lock lock(g_writeMutex);
+        if (g_writeHandles.erase(aHandle))
         {
             Busy busy;
-            SplitWrittenSettings();
-        }
-        catch (const std::exception& e)
-        {
-            Log(std::string("Could not split the settings the game wrote: ") + e.what());
+            auto result = g_closeHandle(aHandle);
+            g_writeCount = static_cast<int>(g_writeHandles.size());
+            if (result && g_writeHandles.empty())
+            {
+                try
+                {
+                    SplitWrittenSettings();
+                }
+                catch (const std::exception& e)
+                {
+                    Log(std::string("Could not split the settings the game wrote: ") + e.what());
+                }
+            }
+            return result;
         }
     }
-    return result;
+    return g_closeHandle(aHandle);
 }
 
 // Scripts may ask before the game read options.json (or if the hook never fired).
@@ -727,6 +967,7 @@ void Native_Conflicts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
     struct Known
     {
         std::vector<std::string> mappings;
+        std::vector<std::string> actions; // a "(Hold)" or "(Toggle)" entry's: the actions it stands for (its alias is not in the index)
         std::string defaultKey;
         bool shareable = false;
     };
@@ -741,6 +982,8 @@ void Native_Conflicts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
                 k.defaultKey = a.defaultKey;
             if (a.holdShare)
                 k.shareable = true;
+            k.actions.insert(k.actions.end(), a.holdOf.begin(), a.holdOf.end());
+            k.actions.insert(k.actions.end(), a.toggleOf.begin(), a.toggleOf.end());
         }
         return out;
     }();
@@ -772,11 +1015,12 @@ void Native_Conflicts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
                 if (!k->second.defaultKey.empty())
                     e.atDefault = e.key == k->second.defaultKey;
                 e.shareable = k->second.shareable;
+                e.actions = k->second.actions;
             }
             entries.push_back(std::move(e));
         }
     }
-    auto found = Keybinds::Conflicts(g_merged.empty() ? g_root / "r6" / "cache" / "inputContexts.xml" : g_merged, entries);
+    auto found = Keybinds::Conflicts(ContextsPath(), entries);
     auto join = [](const std::vector<std::string>& aList) {
         std::string line;
         for (const auto& n : aList)
@@ -854,6 +1098,14 @@ void Native_HoldRules(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
     }
 }
 
+// Changes each time UpdateHoldOnly runs: the scripts read the rules again.
+void Native_HoldRulesVersion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    aFrame->code++;
+    if (aOut)
+        *aOut = g_holdVersion;
+}
+
 // Hold-only actions giving way to an on-screen prompt on their key, see AcceptedEvents::SetBlocked.
 void Native_SetHoldBlocked(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
 {
@@ -864,6 +1116,80 @@ void Native_SetHoldBlocked(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
     for (const auto& a : actions)
         list.push_back(a.ToString());
     AcceptedEvents::SetBlocked(list);
+}
+
+// Actions giving way to the menu hold hints on screen, see Keybinds::HoldHintPartners.
+void ApplyHintBlock()
+{
+    std::vector<std::pair<std::string, uint16_t>> blocked;
+    {
+        std::lock_guard lock(g_mutex);
+        for (const auto& [hold, count] : g_hintShown)
+        {
+            auto partners = g_hintPartners.find(hold);
+            if (count <= 0 || partners == g_hintPartners.end())
+                continue;
+            for (const auto& [action, key] : partners->second)
+            {
+                for (const auto& [value, name] : InputKeyNames::kAll)
+                {
+                    if (value > 0 && key == name)
+                        blocked.emplace_back(action, static_cast<uint16_t>(value));
+                }
+            }
+        }
+    }
+    AcceptedEvents::SetHintBlocked(blocked);
+}
+
+// Read the source mappings and substitute the keyboard options currently applied to the game.
+void UpdateHintPartners()
+{
+    if (!AcceptedEvents::Active())
+        return;
+    auto gameKeys = Keybinds::GameKeys(g_settings);
+    {
+        std::lock_guard lock(g_mutex);
+        for (const auto& a : g_actions)
+        {
+            if (a.pad || a.gameOption.empty())
+                continue;
+            if (auto key = g_current.find(a.name); key != g_current.end())
+                gameKeys[a.gameGroup][a.gameOption] = key->second;
+        }
+    }
+    auto partners = Keybinds::HoldHintPartners(g_root / "r6" / "cache" / "inputUserMappings.xml", ContextsPath(), gameKeys);
+    {
+        std::lock_guard lock(g_mutex);
+        g_hintPartners = std::move(partners);
+    }
+    ApplyHintBlock();
+}
+
+// A menu's hint for an action appeared (aDelta 1) or went (-1). A hint that went counts only when it appeared
+// in the current generation (a session end cleared the earlier ones). Returns the current generation.
+void Native_HoldHint(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+{
+    RED4ext::CName action;
+    int32_t delta = 0;
+    int32_t generation = 0;
+    RED4ext::GetParameter(aFrame, &action);
+    RED4ext::GetParameter(aFrame, &delta);
+    RED4ext::GetParameter(aFrame, &generation);
+    aFrame->code++;
+    {
+        std::lock_guard lock(g_mutex);
+        if (aOut)
+            *aOut = g_hintGeneration;
+        if (delta < 0 && generation != g_hintGeneration)
+            return;
+        std::string name = action.ToString();
+        auto& count = g_hintShown[name];
+        count += delta;
+        if (count <= 0)
+            g_hintShown.erase(name);
+    }
+    ApplyHintBlock();
 }
 
 // True when a control scheme's controller keys (aScheme: Legacy, Agile, Alternative) differ from its defaults.
@@ -988,6 +1314,7 @@ void Native_SetKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, 
     EnsureCollected();
     std::vector<InputOverrides::Key> out;
     std::vector<UserSettings::StoredKey> stored;
+    bool hintKeysChanged = false;
     std::unique_lock lock(g_mutex);
     for (uint32_t i = 0; i < names.size() && i < keys.size(); ++i)
     {
@@ -997,16 +1324,35 @@ void Native_SetKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, 
             if (a.name != name)
                 continue;
             out.push_back({name, a.mappings, Keybinds::Fits(a, keys[i].ToString()) ? keys[i].ToString() : a.defaultKey, a.pad});
-            g_current[name] = out.back().key;
+            auto& current = g_current[name];
+            hintKeysChanged |= !a.pad && !a.gameOption.empty() && current != out.back().key;
+            current = out.back().key;
             stored.push_back({name, Keybinds::GroupPath(a), out.back().key, a.defaultKey});
         }
     }
     InputOverrides::Set(out);
     lock.unlock();
     // The game's controller keys are kept per scheme as they are set (see UserSettings::Split).
-    UserSettings::StoreGamePadKeys(g_store, stored, Log);
+    {
+        bool saved = UserSettings::StoreGamePadKeys(g_store, stored, Log);
+        std::lock_guard lock(g_writeMutex);
+        // The newest key of each entry waits; a later save of other entries leaves it waiting.
+        for (const auto& k : stored)
+        {
+            std::erase_if(g_padPending, [&](const auto& p) { return p.name == k.name && p.group == k.group; });
+            if (!saved)
+                g_padPending.push_back(k);
+        }
+        if (!saved && !g_padWaiting)
+            LogError("Could not save the controller keys: " + g_store.string() +
+                     " cannot be written. They are saved once writable.");
+        g_padWaiting = !g_padPending.empty();
+    }
     UpdateCrouchTap();
     UpdateHoldOnly();
+    UpdateHoldKeys();
+    if (hintKeysChanged)
+        UpdateHintPartners();
 }
 
 // Keys of a key combination: one a mod binds an action to (its buttonGroup id), or one picked in the
@@ -1042,23 +1388,6 @@ void Native_ComboKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
     }
 }
 
-#ifdef MKM_TEST
-// Test builds: set one accepted-events list of the listed actions, see AcceptedEvents::TestLists.
-void Native_TestLists(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
-{
-    int32_t list = -1, size = -1;
-    RED4ext::GetParameter(aFrame, &list);
-    RED4ext::GetParameter(aFrame, &size);
-    aFrame->code++;
-    for (const auto& c : AcceptedEvents::TakeChanged())
-        Log("Controller-only events: " + c);
-    auto text = AcceptedEvents::TestLists(list, size);
-    Log("TestLists " + std::to_string(list) + " " + std::to_string(size) + ": " + text);
-    if (aOut)
-        *aOut = RED4ext::CString(text.c_str());
-}
-#endif
-
 // The device in use changed (true: a controller), see AcceptedEvents::SetDevice.
 void Native_SetDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
 {
@@ -1070,6 +1399,20 @@ void Native_SetDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*
         Log("Hold-only: " + c);
 }
 
+// A state the game's own toggles end on: what the "(Toggle)" entries latched is let go.
+void Native_ReleaseToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    aFrame->code++;
+    AcceptedEvents::ReleaseToggles();
+}
+
+// A menu closed: the "(Toggle)" entries' latches the menu let go are pressed again.
+void Native_ResumeToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    aFrame->code++;
+    AcceptedEvents::ResumeToggles();
+}
+
 // False while a session starts or ends, see InputOverrides::SetStable.
 void Native_SetStable(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
 {
@@ -1078,7 +1421,16 @@ void Native_SetStable(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*
     aFrame->code++;
     InputOverrides::SetStable(stable);
     if (!stable)
+    {
         AcceptedEvents::Recheck();
+        // The menus are gone with the session: no hint is left on screen.
+        {
+            std::lock_guard lock(g_mutex);
+            g_hintShown.clear();
+            ++g_hintGeneration;
+        }
+        ApplyHintBlock();
+    }
 }
 
 // Stored keys, for the first time the game applies its bindings.
@@ -1098,6 +1450,8 @@ void SetStoredKeys()
     }
     InputOverrides::Set(out);
     UpdateCrouchTap();
+    UpdateHoldKeys();
+    UpdateHintPartners();
 }
 
 // Key bindings the Lua companion found in Native Settings UI: name, section, label, key, default.
@@ -1174,26 +1528,35 @@ const std::pair<WORD, const char*> kPadButtons[] = {
     {XINPUT_GAMEPAD_DPAD_UP, "IK_Pad_DigitUp"},    {XINPUT_GAMEPAD_DPAD_DOWN, "IK_Pad_DigitDown"},
     {XINPUT_GAMEPAD_DPAD_LEFT, "IK_Pad_DigitLeft"}, {XINPUT_GAMEPAD_DPAD_RIGHT, "IK_Pad_DigitRight"}};
 
+constexpr uint32_t kLeftTriggerDown = 1u << 16;
+constexpr uint32_t kRightTriggerDown = 1u << 17;
+
 // Buttons held on any connected controller. Loaded at run time, so the plugin starts without XInput.
-WORD PadButtonsDown()
+uint32_t PadButtonsDown(bool aTriggers)
 {
     using XInputGetState_t = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
     static auto getState = [] {
         auto dll = LoadLibraryW(L"xinput1_4.dll");
         return dll ? reinterpret_cast<XInputGetState_t>(GetProcAddress(dll, "XInputGetState")) : nullptr;
     }();
-    WORD down = 0;
+    uint32_t down = 0;
     for (DWORD i = 0; getState && i < XUSER_MAX_COUNT; ++i)
     {
         XINPUT_STATE state{};
         if (getState(i, &state) == ERROR_SUCCESS)
+        {
             down |= state.Gamepad.wButtons;
+            if (aTriggers && state.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+                down |= kLeftTriggerDown;
+            if (aTriggers && state.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+                down |= kRightTriggerDown;
+        }
     }
     return down;
 }
 
 // Names of the keys down now: keyboard and mouse, or controller buttons.
-std::vector<std::string> KeysDown(bool aPad)
+std::vector<std::string> KeysDown(bool aPad, bool aTriggers = false)
 {
     std::vector<std::string> out;
     auto add = [&](std::string aName) {
@@ -1202,12 +1565,16 @@ std::vector<std::string> KeysDown(bool aPad)
     };
     if (aPad)
     {
-        WORD down = PadButtonsDown();
+        auto down = PadButtonsDown(aTriggers);
         for (const auto& [bit, name] : kPadButtons)
         {
             if (down & bit)
                 add(name);
         }
+        if (down & kLeftTriggerDown)
+            add("IK_Pad_LeftTrigger");
+        if (down & kRightTriggerDown)
+            add("IK_Pad_RightTrigger");
         return out;
     }
     for (int vk = 1; vk < 256; ++vk)
@@ -1287,6 +1654,19 @@ void Native_Combo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::
         *aOut = RED4ext::CString(g_watch.combo.c_str());
 }
 
+// The keys down right now, joined with "+", or empty (the Find popup draws them while they are held).
+void Native_KeysDown(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+{
+    bool pad = false;
+    RED4ext::GetParameter(aFrame, &pad);
+    aFrame->code++;
+    std::string out;
+    for (const auto& name : KeysDown(pad, true))
+        out += (out.empty() ? "" : "+") + name;
+    if (aOut)
+        *aOut = RED4ext::CString(out.c_str());
+}
+
 // True when the entry takes a key combination, see Keybinds::TakesCombo.
 void Native_TakesCombo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
 {
@@ -1334,8 +1714,7 @@ bool IsCombo(const Keybinds::Action& aAction, const std::string& aKey)
 }
 
 // The entries whose change only applies after a restart: a key combination that differs from startup,
-// an entry whose binding the game dropped, a (Hold) entry whose sharing changed in a way set up at
-// startup. Empty when there are none or the player was already told about exactly these.
+// an entry whose binding the game dropped. Empty when there are none or the player was already told about exactly these.
 void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
                           int64_t)
 {
@@ -1367,49 +1746,6 @@ void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, R
                 continue;
             if (IsCombo(*action, key) || IsCombo(*action, loaded->second))
                 pending[name] = key;
-        }
-    }
-    // Hold-only actions follow from shared buttons, read when the game loads its contexts.
-    {
-        std::vector<Keybinds::Action> actions;
-        std::map<std::string, std::string> current;
-        {
-            std::lock_guard lock(g_mutex);
-            actions = g_actions;
-        }
-        for (uint32_t i = 0; i < names.size() && i < keys.size(); ++i)
-            current[names[i].ToString()] = keys[i].ToString();
-        auto now = Keybinds::HoldOnlyActions(actions, current, g_holdAll, ContextsPath());
-        // With the per-device hooks every side follows the keys during play (UpdateHoldOnly).
-        auto same = [&](const Keybinds::HoldSide& a, const Keybinds::HoldSide& b) {
-            return g_holdAll || (a.shared == b.shared && a.mappings == b.mappings);
-        };
-        // The (Hold) entries whose sharing changed since startup, per device. Matched by action: either
-        // list can have entries the other lacks.
-        auto find = [](const std::vector<Keybinds::HoldOnly>& aList, const std::string& aAction) -> const Keybinds::HoldOnly* {
-            for (const auto& h : aList)
-            {
-                if (h.action == aAction)
-                    return &h;
-            }
-            return nullptr;
-        };
-        auto compare = [&](const Keybinds::HoldOnly& aNamed, const Keybinds::HoldOnly* aWas, const Keybinds::HoldOnly* aNow) {
-            Keybinds::HoldOnly none;
-            const auto& was = aWas ? *aWas : none;
-            const auto& is = aNow ? *aNow : none;
-            for (bool pad : {false, true})
-            {
-                if (!same(was.Side(pad), is.Side(pad)) && !aNamed.Side(pad).entry.empty())
-                    pending[aNamed.Side(pad).entry] = "shared";
-            }
-        };
-        for (const auto& h : now)
-            compare(h, find(g_holdOnly, h.action), &h);
-        for (const auto& h : g_holdOnly)
-        {
-            if (!find(now, h.action))
-                compare(h, &h, nullptr);
         }
     }
     bool notice = !pending.empty() && pending != g_announced;
@@ -1580,7 +1916,9 @@ void PostRegisterTypes()
     Register("ModKeybindsMenu_Conflicts", &Native_Conflicts, "array:String", {{"array:CName", "names"}, {"array:CName", "keys"}, {"array:CName", "groups"}, {"array:Bool", "atDefault"}});
     Register("ModKeybindsMenu_ConflictNotice", &Native_ConflictNotice, "Bool", {{"String", "text"}});
     Register("ModKeybindsMenu_HoldRules", &Native_HoldRules, "array:String");
+    Register("ModKeybindsMenu_HoldRulesVersion", &Native_HoldRulesVersion, "Int32");
     Register("ModKeybindsMenu_SetHoldBlocked", &Native_SetHoldBlocked, nullptr, {{"array:CName", "actions"}});
+    Register("ModKeybindsMenu_HoldHint", &Native_HoldHint, "Int32", {{"CName", "action"}, {"Int32", "delta"}, {"Int32", "generation"}});
     Register("ModKeybindsMenu_SchemeEdited", &Native_SchemeEdited, "Bool", {{"String", "scheme"}});
     Register("ModKeybindsMenu_PadScheme", &Native_PadScheme, "CName");
     Register("ModKeybindsMenu_SetScheme", &Native_SetScheme, "Bool", {{"String", "scheme"}});
@@ -1591,13 +1929,13 @@ void PostRegisterTypes()
     Register("ModKeybindsMenu_RestartNotice", &Native_RestartNotice, "array:CName", {{"array:CName", "names"}, {"array:CName", "keys"}});
     Register("ModKeybindsMenu_Watch", &Native_Watch, nullptr, {{"Bool", "pad"}});
     Register("ModKeybindsMenu_Combo", &Native_Combo, "String");
+    Register("ModKeybindsMenu_KeysDown", &Native_KeysDown, "String", {{"Bool", "pad"}});
     Register("ModKeybindsMenu_KeyText", &Native_KeyText, "String", {{"CName", "key"}});
     Register("ModKeybindsMenu_TakesCombo", &Native_TakesCombo, "Bool", {{"CName", "name"}});
     Register("ModKeybindsMenu_Fits", &Native_Fits, "Bool", {{"CName", "name"}, {"CName", "key"}});
-#ifdef MKM_TEST
-    Register("ModKeybindsMenu_TestLists", &Native_TestLists, "String", {{"Int32", "list"}, {"Int32", "size"}});
-#endif
     Register("ModKeybindsMenu_SetDevice", &Native_SetDevice, nullptr, {{"Bool", "pad"}});
+    Register("ModKeybindsMenu_ReleaseToggles", &Native_ReleaseToggles, nullptr);
+    Register("ModKeybindsMenu_ResumeToggles", &Native_ResumeToggles, nullptr);
     Register("ModKeybindsMenu_SetNativeSettings", &Native_SetNativeSettings, nullptr, {{"array:String", "names"}, {"array:String", "sections"}, {"array:String", "labels"}, {"array:String", "keys"}, {"array:String", "defaults"}});
 #ifdef MKM_TEST
     Register("ModKeybindsMenu_TestMapping", &Native_TestMapping, "array:String", {{"String", "mapping"}});
@@ -1636,18 +1974,24 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
             return UserSettings::ListValue(g_settings, g_root / "r6" / "config" / "settings" / "options.json",
                                            "/controls/controller", "InputSchemesMode");
         };
+        UserSettings::SetOwnOptions(Keybinds::OwnHardCodedOptions(
+            ReadFile(g_root / "r6" / "config" / "settings" / "platform" / "pc" / "options.json")));
         try
         {
-            bool pending = fs::exists(g_settingsWrite, ec) && fs::exists(g_settings, ec) &&
-                           fs::last_write_time(g_settingsWrite, ec) > fs::last_write_time(g_settings, ec);
             UserSettings::SetScheme(scheme());
-            // One try: a write cut short by the crash can't be read, and the settings file stays as it is.
-            if (pending && !UserSettings::Split(g_settingsWrite, g_settings, g_store, Log))
-                Log("The settings write of the last session is incomplete, kept the settings file as it is");
-            fs::remove(g_settingsWrite, ec);
+            if (fs::exists(g_settingsWrite, ec))
+            {
+                if (UserSettings::HasCompleteWrite(g_settingsWrite))
+                    SplitWrittenSettings();
+                else if (UserSettings::Archive(g_settingsWrite))
+                    Log("Archived the incomplete settings write of the last session");
+                else
+                    Log("Could not archive the incomplete settings write of the last session");
+            }
 
             // Version 1.0.0 saved the mod sections in UserSettings.json: move them out.
-            UserSettings::Split(g_settings, g_settings, g_store, Log);
+            if (fs::exists(g_settings, ec) && !UserSettings::Split(g_settings, g_settings, g_store, Log))
+                Log("Could not sanitize " + g_settings.string());
             g_scheme = scheme();
             UserSettings::SetScheme(g_scheme);
         }
@@ -1661,6 +2005,11 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
                            reinterpret_cast<LPCWSTR>(&Main), &self);
         auto scripts = ModulePath(self).parent_path() / "scripts";
         aSdk->scripts->Add(aHandle, scripts.c_str());
+        {
+            auto [blacklisted, whitelisted] = Keybinds::OptInExceptionCounts();
+            Log("Opt-in entry exceptions: " + std::to_string(blacklisted) + " blacklisted, " +
+                std::to_string(whitelisted) + " whitelisted");
+        }
 
         auto target = GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CreateFileW");
         auto close = GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CloseHandle");
@@ -1681,12 +2030,19 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
         if (!InputOverrides::Attach(aSdk, aHandle))
             Log("Could not hook the game's key binding overrides, mod keys changed in the menu will not apply");
         if (!AcceptedEvents::Attach(aSdk, aHandle))
-            Log("Could not hook the game's input event lists (other game version?), hold-only controller buttons apply to the keyboard too");
+            Log("ERROR: the game's input event functions were not found (other game version?): (Hold) entries and shared keys are off, the game's input is left as it is");
+        else
+            Log("Event filter: event delivery hook");
         if (!KeyIcons::Attach(aSdk, aHandle))
             Log("Could not guard the game's key icon lookup (other game version?)");
         // Keys changed in a session are applied on the main thread, once per frame.
         static RED4ext::v1::GameState running{nullptr, [](RED4ext::CGameApplication*) {
                                                   InputOverrides::Update();
+                                                  RetryPendingSplit();
+#ifdef MKM_LOCKSTATS
+                                                  for (const auto& c : AcceptedEvents::TakeChanged())
+                                                      Log(c);
+#endif
                                                   return false;
                                               },
                                               nullptr};
@@ -1721,7 +2077,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"Mod Keybinds Menu";
     aInfo->author = L"Elias";
-    aInfo->version = RED4EXT_V1_SEMVER(2, 0, 4);
+    aInfo->version = RED4EXT_V1_SEMVER(2, 2, 0);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }

@@ -37,7 +37,45 @@ struct Action
     bool buttonMapping = true;         // its mappings are buttons (not an axis): a key combination can go there
     std::string gameOption;            // an entry for a game action (MKKey_, MKPad_): the game's own option
     std::string gameGroup;             // ...and that option's settings group
+    std::vector<std::string> holdOf;   // an opt-in "(Hold)" entry: the game actions a long press on its key taps
+    std::vector<std::string> toggleOf; // an opt-in "(Toggle)" entry: the game actions a press on its key latches
+    bool holdTaps = false;             // ...a "(Hold)" entry whose actions get a tap (HoldTaps), else pressed through
 };
+
+// Opt-in "(Hold)" entries (MKKey_<option>Hold, MKPad_<option>Hold): a long press of their key acts as the
+// option's action, so the key can do another action on a tap. Each such action X gets an alias action
+// kHoldPrefix + X on the mapping kHoldPrefix + <option> + "_Button", next to X in its contexts, with the hold
+// time of the game's own (Hold) bindings (StandardHold). X: every action the option's key feeds, or only its
+// tap actions when its held action is read as a tap (HoldTaps). The plugin drops the alias's events; when its
+// hold completes X gets a tap (holdTaps) or is pressed until the key is let go (AcceptedEvents).
+inline constexpr const char* kHoldPrefix = "ModKeybindsHold_";
+
+// Opt-in "(Toggle)" entries (MKKey_<option>Toggle, MKPad_<option>Toggle): a press of their key latches the
+// option's action down, the next press lets it go. Alias kTogglePrefix + X on the mapping kTogglePrefix +
+// <option> + "_Button", next to X in its contexts, without a hold.
+inline constexpr const char* kTogglePrefix = "ModKeybindsToggle_";
+
+// Maintained exceptions to the rules for the opt-in "(Hold)" and "(Toggle)" entries, compiled in from
+// data/hold-toggle-exceptions.json (tools/hold_toggle_exceptions.py, run by the build): entry names without
+// the MKKey_ / MKPad_ prefix, e.g. mapToggle. A blacklisted entry is not made; a whitelisted one is made for
+// an option the rule leaves out, when its key feeds an action. Returns (blacklisted, whitelisted).
+std::pair<std::size_t, std::size_t> OptInExceptionCounts();
+
+// The blacklisted entry names, prefixed (MKKey_..., MKPad_...).
+std::vector<std::string> BlacklistedEntries();
+
+// Actions the game's scripts read as a tap (tools/tap_actions.py, src/TapActions.hpp). An option whose held
+// action is one of them gets a "(Hold)" entry that taps its tap actions; for any other the entry presses every
+// action of the key from the completed hold until the key is let go, as if held since the key went down.
+bool HoldTaps(const std::string& aAction);
+
+// The hold time of the game's own (Hold) bindings whose key may be shared (Sprint, Crouch: 0.3 s), from the
+// input contexts (aXml). Empty when there is none or they differ.
+std::string StandardHold(const std::string& aXml, const std::vector<Action>& aActions);
+
+// Input contexts (aXml) with the aliases of the "(Hold)" and "(Toggle)" entries in aActions: next to each
+// action they stand for, in its live contexts; the "(Hold)" ones with the hold time aHold. Empty if unchanged.
+std::string AddHoldAliases(const std::string& aXml, const std::vector<Action>& aActions, const std::string& aHold);
 
 // A "(Hold)" action whose key is shared with another action on foot: it should start only once the
 // key is held (a long press), so a tap does the other action. Decided per device, the same way.
@@ -97,7 +135,7 @@ std::map<std::string, std::map<std::string, std::string>> GameKeys(const std::fi
 // at once.
 // aContexts (the merged input contexts): only entries whose actions can react at the same time count.
 std::vector<HoldOnly> HoldOnlyActions(const std::vector<Action>& aActions,
-                                      const std::map<std::string, std::string>& aSaved, bool aAll = false,
+                                      const std::map<std::string, std::string>& aSaved,
                                       const std::filesystem::path& aContexts = {});
 
 // True when actions fed by the two sets of mappings can react at the same time: they are in one live
@@ -119,6 +157,22 @@ std::set<std::string> ShareableActions(const std::vector<Action>& aActions);
 inline constexpr const char* kClassicDodge = "ModKeybindsDodge";
 std::string AddClassicDodge(const std::string& aXml, const std::string& aMapping);
 
+// Draw Weapon in a vehicle: the game draws on Switch Item, one key for on foot and vehicles. The
+// mappings get a copy of SwitchItem_Button with its own option (kVehicleDrawOption, in the Vehicle
+// section), and the vehicle contexts use it: a copy of Items with Switch Item on that mapping, and the
+// draw hint's action (EnterCombatMode), and the draw of vehicles with weapons of their own
+// (MountedWeapons_SwitchWeapons). Input contexts (aXml) split like that; empty if unchanged.
+inline constexpr const char* kVehicleDrawOption = "vehicleDrawWeapon";
+std::string AddVehicleDraw(const std::string& aXml);
+
+// Menu hold actions (the game's hold list, e.g. upgrade_cyberware) and the other actions on their keyboard key
+// that react in the same menus (e.g. next_menu when Next Item is on E). While a menu shows a hint for the hold
+// action, those give way, so holding the key does what the hint says. Keys as bound now (aGameKeys, see
+// GameKeys); mouse buttons are left out (they click in every menu).
+std::map<std::string, std::vector<std::pair<std::string, std::string>>> HoldHintPartners(
+    const std::filesystem::path& aMappings, const std::filesystem::path& aContexts,
+    const std::map<std::string, std::map<std::string, std::string>>& aGameKeys);
+
 // Input contexts (aXml) with aActions taken out of the menu's conflict checks (the Settings*
 // contexts), so their key can be shared with another action: an included context that holds one
 // is written out in place without it. Gameplay contexts stay as they are. Empty if unchanged.
@@ -133,7 +187,7 @@ std::string MarkShareable(const std::string& aXml, const std::set<std::string>& 
 // hooks are active): every action that could share a key with one gets that setup too, at its own
 // events while unshared, so sharing follows the keys during play (EventRule::partnerOf). Empty if the
 // contexts need no change.
-std::string MarkHoldOnly(const std::filesystem::path& aMerged, const std::vector<HoldOnly>& aHoldOnly, bool aLive,
+std::string MarkHoldOnly(const std::filesystem::path& aMerged, const std::vector<HoldOnly>& aHoldOnly,
                          std::vector<EventRule>& aRules,
                          const std::function<void(const std::string&)>& aLog);
 
@@ -198,12 +252,18 @@ using LogFn = std::function<void(const std::string&)>;
 std::vector<Action> Collect(const std::filesystem::path& aRoot, const std::string& aBaseOptions,
                             const std::string& aScheme, const LogFn& aLog);
 
+// A row bound to a key combination picked in the menu carries this prefix + the entry's name as its
+// overridableUI. Mod Settings sets its single key on every row named like its option, on each pass of
+// the game's ApplyOverrides, and replaced the combination that way.
+inline constexpr const char* kComboRowPrefix = "ModKeybindsCombo_";
+
 // Merged mappings (aMerged) with overridableUI added to the single-key mappings in aActions,
 // so the game lets them be rebound. Empty if there is nothing to add.
-// aSaved holds the stored keys. A key combination picked in the menu ("IK_LControl+IK_K", or two
-// controller buttons for a controller entry) goes into the action's mapping as a buttonGroup, as many
-// as the game allows. A controller entry without a default button gets a row with its saved button.
-// The keyboard buttons of a game option get the name of our entry for it (kKeyPrefix).
+// aSaved holds the stored keys. A key combination picked in the menu: two controller buttons go into the
+// action's mapping as a buttonGroup, as many as the game allows; two keyboard or mouse keys
+// ("IK_LControl+IK_K") as the second key alone, for the event filter (AcceptedEvents::SetKeyCombos), only
+// when aKeyCombo(mapping, first key, second key) says the filter can gate it; otherwise the row keeps its key. A controller entry without a default button gets a row with its
+// saved button. The keyboard buttons of a game option get the name of our entry for it (kKeyPrefix).
 // A key combination written into a mapping: its device, its main key (the one pressed last) and the
 // key held before it.
 struct ComboHint
@@ -216,10 +276,11 @@ struct ComboHint
 
 std::string MarkRebindable(const std::filesystem::path& aMerged, const std::vector<Action>& aActions,
                            const std::map<std::string, std::string>& aSaved, const LogFn& aLog,
-                           std::vector<ComboHint>* aHints = nullptr);
+                           std::vector<ComboHint>* aHints = nullptr,
+                           const std::function<bool(const std::string&, const std::string&, const std::string&)>& aKeyCombo = {});
 
 // The input actions (of any context in aContexts) that use a mapping in aHints, each with the hint's
-// device, main key and modifier.
+// device, main key and modifier: one per action and combination (an action can carry several).
 struct ActionCombo
 {
     std::string action;
@@ -228,10 +289,16 @@ struct ActionCombo
     std::string modifier;
 };
 std::vector<ActionCombo> ComboActions(const std::filesystem::path& aContexts, const std::vector<ComboHint>& aHints);
+// The mappings that an action of aContexts uses. Empty if the file can't be read.
+std::set<std::string> ContextMaps(const std::filesystem::path& aContexts);
 
 // aBaseOptions with one group per section added. Groups from an older run are replaced.
 // Adds the options of No More Hard-coded Keybinds that saved settings may hold, when the game's lack them.
 std::string AddHardCodedOptions(const std::string& aOptions);
+// (group, option) of the options above that aOptions (the game's options.json) lacks: only this mod
+// defines them, so they must stay out of UserSettings.json. Only Draw Weapon in a vehicle if aOptions
+// can't be read.
+std::set<std::pair<std::string, std::string>> OwnHardCodedOptions(const std::string& aOptions);
 std::string MergeOptions(const std::string& aBaseOptions, const std::vector<Action>& aActions);
 
 // A key binding entry for the conflict check.
@@ -240,6 +307,7 @@ struct BindingEntry
     std::string name;                  // settings var name
     std::string key;                   // its key, a combination as "IK_A+IK_B"
     std::vector<std::string> mappings; // mappings it sets; empty: the mod reads the key itself
+    std::vector<std::string> actions;  // actions it sets besides those of its mappings (a "(Hold)" entry's)
     bool atDefault = false;            // at its default key (the game's, or the mod's)
     std::string mod;                   // settings group of the mod section it is in, empty for the game's
     bool game = false;                 // an entry of ours for a game action, keyboard or controller (MKKey_, MKPad_)
@@ -273,4 +341,8 @@ std::string KeyText(const std::string& aKey);
 
 // "vehicleFlightLinearBrake" -> "Vehicle Flight Linear Brake"
 std::string Humanize(const std::string& aText);
+
+// For each buttonGroup of a mappings file (aXml), in file order: true for one of controller buttons. The game
+// sends a group's events with binding word IK_Count (340) + its index in the file it read.
+std::vector<bool> GroupDevices(const std::string& aXml);
 } // namespace Keybinds

@@ -1,4 +1,5 @@
 #include "InputOverrides.hpp"
+#include "Keybinds.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -60,6 +61,7 @@ using GetMappingCollection_t = MappingCollection* (*)(UserMapping*, RED4ext::CNa
 struct Entry
 {
     uint32_t hash;
+    uint32_t comboHash; // rows written for a key combination (Keybinds::kComboRowPrefix + name)
     std::vector<RED4ext::CName> mappings;
     uint16_t key;
     bool original; // the binding loaded at startup, e.g. a key combination
@@ -185,9 +187,9 @@ bool Apply(Manager* aManager)
                 continue;
             for (auto& mapping : collection->mappings)
             {
-                if (mapping.overridable != entry.hash)
+                if (mapping.overridable != entry.hash && mapping.overridable != entry.comboHash)
                     continue;
-                auto& original = g_originals.try_emplace({mapName.hash, entry.hash}, Original{mapping.key, mapping.keyFull})
+                auto& original = g_originals.try_emplace({mapName.hash, mapping.overridable}, Original{mapping.key, mapping.keyFull})
                                      .first->second;
                 // A keyboard entry leaves a controller button that shares its name alone.
                 if (pad.contains(original.key) && !entry.pad)
@@ -263,6 +265,7 @@ bool InputOverrides::Dropped(const std::string& aName, const std::vector<std::st
     static RED4ext::UniversalRelocFunc<CalcHash_t> calcHash(kCalcHash);
     static RED4ext::UniversalRelocFunc<GetMappingCollection_t> getMappingCollection(kGetMappingCollection);
     auto hash = calcHash(RED4ext::CString(aName.c_str()));
+    auto comboHash = calcHash(RED4ext::CString((Keybinds::kComboRowPrefix + aName).c_str()));
     std::lock_guard lock(g_mutex);
     // Only on the main thread, like Update.
     if (GetCurrentThreadId() != g_mainThread || !g_stable || !BindingsUnchanged())
@@ -272,7 +275,7 @@ bool InputOverrides::Dropped(const std::string& aName, const std::vector<std::st
     {
         RED4ext::CName mapName(m.c_str());
         // Only mappings that had the binding when it was first applied.
-        if (!g_originals.contains({mapName.hash, hash}))
+        if (!g_originals.contains({mapName.hash, hash}) && !g_originals.contains({mapName.hash, comboHash}))
             continue;
         had = true;
         auto collection = getMappingCollection(g_userMapping, mapName);
@@ -280,7 +283,7 @@ bool InputOverrides::Dropped(const std::string& aName, const std::vector<std::st
             continue;
         for (const auto& row : collection->mappings)
         {
-            if (row.overridable == hash)
+            if (row.overridable == hash || row.overridable == comboHash)
                 return false;
         }
     }
@@ -332,7 +335,9 @@ void InputOverrides::Set(const std::vector<Key>& aKeys)
         // A name that is no key (a key combination) means the binding loaded at startup: the
         // game only takes combinations from its input files.
         auto key = byName.find(RED4ext::CName(k.key.c_str()));
-        Entry entry{calcHash(RED4ext::CString(k.name.c_str())), {}, 0, key == byName.end(), k.pad};
+        Entry entry{calcHash(RED4ext::CString(k.name.c_str())),
+                    calcHash(RED4ext::CString((Keybinds::kComboRowPrefix + k.name).c_str())), {}, 0, key == byName.end(),
+                    k.pad};
         if (!entry.original)
             entry.key = key->second;
         for (const auto& m : k.mappings)
@@ -364,3 +369,7 @@ void InputOverrides::Update()
     reinterpret_cast<ApplyOverrides_t>(g_target)(manager);
 }
 
+bool InputOverrides::IsUnbound(uint32_t aKey)
+{
+    return aKey <= 0xFFFF && IsUnboundKey(static_cast<uint16_t>(aKey));
+}

@@ -1,0 +1,13 @@
+// Exceptions to the rules that make the opt-in (Hold) and (Toggle) entries (README, "How it works").
+// Names are entry names without the MKKey_ / MKPad_ prefix: <game option><Hold|Toggle>, e.g. mapToggle.
+// blacklist: entries the rule makes that are not shown; their saved keys are dropped at launch.
+// whitelist: entries the rule leaves out that are made anyway (same option conditions, see README).
+{
+    "blacklist": [
+        "attackToggle",
+        "fastForwardToggle",
+        "mapToggle",
+        "switchItemToggle"
+    ],
+    "whitelist": []
+}

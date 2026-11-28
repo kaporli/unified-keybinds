@@ -15,13 +15,15 @@ private let m_modKeybindsBinding: Bool;
 @addField(SettingsSelectorControllerKeyBinding)
 private let m_modKeybindsCombo: CName;
 
-@addField(SettingsSelectorControllerKeyBinding)
-private let m_modKeybindsPadBinding: Bool;
-
 public class ModKeybindsComboEvent extends Event {}
 
 @wrapMethod(SettingsSelectorControllerKeyBinding)
 protected cb func OnRelease(e: ref<inkPointerEvent>) -> Bool {
+  // Keys typed into the search box, or pressed for Find key (Search.reds), are not menu input.
+  let search = ModKeybindsSearchState.Get();
+  if search.typing || search.finding {
+    return false;
+  }
   // A click meant for the popup (see ModKeybindsClickGuard).
   if ModKeybindsClickGuard.Get().skip && (e.IsAction(n"click") || e.IsAction(n"tap")) && !this.IsListeningForInput() {
     return false;
@@ -33,16 +35,10 @@ protected cb func OnRelease(e: ref<inkPointerEvent>) -> Bool {
       let padNames = ModKeybindsMenu_PadNames();
       let padEntry = ArrayContains(padNames, v.GetName());
       this.m_modKeybindsBinding = true;
-      this.m_modKeybindsPadBinding = padEntry;
       ModKeybindsMenu_Watch(padEntry);
     }
   }
-  let result = wrappedMethod(e);
-  // The game's prompt while the entry waits says to press a key: this one says a combination works too.
-  if this.m_modKeybindsBinding && this.IsListeningForInput() {
-    inkTextRef.SetText(this.m_text, this.m_modKeybindsPadBinding ? "Press a button or combination" : "Press a key or combination");
-  }
-  return result;
+  return wrappedMethod(e);
 }
 
 @wrapMethod(SettingsSelectorControllerKeyBinding)
@@ -58,7 +54,6 @@ public func Refresh() -> Void {
   if this.m_modKeybindsBinding && !this.IsListeningForInput() {
     this.m_modKeybindsBinding = false;
     let combo = StringToName(ModKeybindsMenu_Combo());
-    this.m_modKeybindsPadBinding = false;
     let comboKeys = ModKeybindsMenu_ComboKeys(combo);
     // Only when the game bound one of its keys, not after a cancel. The game is still storing its
     // key: the combination is set once it is done.
@@ -72,8 +67,7 @@ public func Refresh() -> Void {
   }
 }
 
-// The side panel says how to bind a combination, and that a (Hold) binding can share its key. The
-// game shows one word ("Bind.") for every key binding, whatever options.json gives, so it is set here.
+// Add the conflict rows to the entry's vanilla description.
 @wrapMethod(SettingsMainGameController)
 protected cb func OnSettingHoverOver(evt: ref<inkPointerEvent>) -> Bool {
   let result = wrappedMethod(evt);
@@ -92,43 +86,11 @@ protected cb func OnSettingHoverOver(evt: ref<inkPointerEvent>) -> Bool {
   if !IsDefined(v) {
     return result;
   }
-  // Native results go into a variable first: used inline as an argument the call doesn't run.
-  let padNames = ModKeybindsMenu_PadNames();
-  let sharing = ModKeybindsMenu_HoldShareNames();
-  let pad = ArrayContains(padNames, v.GetName());
-  let combo = ModKeybindsTakesCombo(v);
-  let share = ArrayContains(sharing, v.GetName());
   this.ModKeybindsCheckConflicts();
   let conflict = this.ModKeybindsConflictLine(v);
-  if !combo && !share {
-    if StrLen(conflict) > 0 {
-      this.ModKeybindsPanelText(ModKeybindsPlain(inkTextRef.GetText(this.m_descriptionText)) + "\n\n" + conflict);
-    }
-    return result;
-  }
-  // In place of the game's "Bind.", laid out like its own panels: the description, the confirmation
-  // note, and a restart line in the panel's highlight color.
-  let thing = pad ? "button" : "key";
-  let plain = "Bind a " + thing + ".";
-  if combo {
-    plain += "\nCombination: hold a " + thing + ", then press another.";
-  }
-  if share {
-    plain += "\nShared " + thing + ": tap for the other action, hold for this one.";
-  }
-  if Equals(item.GetVarUpdatePolicy(), ConfigVarUpdatePolicy.ConfirmationRequired) {
-    plain += "\n\n" + GetLocalizedText("LocKey#76947");
-  }
-  let text = ModKeybindsPlain(plain);
-  // A shared key counts at once, on both devices.
-  let restart = combo ? "Combinations apply after a restart." : "";
-  if StrLen(restart) > 0 {
-    text += "\n\n<Rich " + this.m_descriptionWarningRichColor + ">" + restart + "</>";
-  }
   if StrLen(conflict) > 0 {
-    text += "\n\n" + conflict;
+    this.ModKeybindsPanelText(ModKeybindsPlain(inkTextRef.GetText(this.m_descriptionText)) + "\n\n" + conflict);
   }
-  this.ModKeybindsPanelText(text);
   return result;
 }
 
@@ -199,10 +161,10 @@ public func OnSettingsNotify(status: ConfigNotificationType) -> Void {
     }
   }
   if listed > 5 {
-    text += "\n~+" + IntToString(listed - 5) + " more";
+    text += "\n~+" + IntToString(listed - 5);
   }
   if listed > 0 {
-    text = "Restart the game to apply:" + text;
+    text = GetLocalizedTextByKey(n"UI-Settings-RequiresRestartDialog") + text;
   }
   // A conflict only when a key applied now makes one, never for other settings. Under the restart list
   // when both apply (one popup at a time).
@@ -225,7 +187,7 @@ private func ModKeybindsShowPopup(text: String) -> Void {
     return;
   }
   // The token has to be kept, or the popup closes at once.
-  this.m_modKeybindsPopup = GenericMessageNotification.Show(this, "Unified Keybinds", text, GenericMessageNotificationType.OK);
+  this.m_modKeybindsPopup = GenericMessageNotification.Show(this, GetLocalizedTextByKey(n"UI-Settings-KeyBindings"), text, GenericMessageNotificationType.OK);
   this.m_modKeybindsPopup.RegisterListener(this, n"OnModKeybindsPopupClosed");
   ModKeybindsClickGuard.Get().skip = true;
 }
@@ -300,7 +262,7 @@ private func ModKeybindsComboText(keys: array<CName>, v: ref<ConfigVarName>) -> 
 // On-screen hints of an action on a key combination: the plugin draws the main key and calls Update
 // with the icon of the key held before it. That icon and a "+" go in front of the hint's key, in the
 // nearest row (horizontal panel) above it, as the game's own LB + RB hint does. Returns 1 when shown,
-// 2 when taken away, 0 when the hint has no row (logged by test builds).
+// 2 when taken away, 0 when the hint has no row or no room for it (logged by test builds).
 public abstract class ModKeybindsComboIcon {
   public static func Update(icon: ref<inkWidget>, atlas: ResRef, part: CName, show: Bool) -> Int32 {
     let child: wref<inkWidget> = icon;
@@ -319,10 +281,13 @@ public abstract class ModKeybindsComboIcon {
     }
     let held = ModKeybindsComboIcon.Find(row, n"ModKeybindsHeldKey") as inkImage;
     let plus = ModKeybindsComboIcon.Find(row, n"ModKeybindsHeldPlus") as inkText;
-    if !show {
+    // A standalone row that goes on after the key (a HUD hotkey: the key, then the item's icon) has no room for a
+    // second key: it keeps the main key alone.
+    let standalone = !IsDefined(row.GetParentWidget() as inkHorizontalPanel);
+    if !show || standalone && ModKeybindsComboIcon.HasVisibleAfter(row, child) {
       if IsDefined(held) { held.SetVisible(false); }
       if IsDefined(plus) { plus.SetVisible(false); }
-      return 2;
+      return show ? 0 : 2;
     }
     if !IsDefined(held) {
       held = new inkImage();
@@ -349,7 +314,33 @@ public abstract class ModKeybindsComboIcon {
     plus.SetVisible(true);
     ModKeybindsComboIcon.MoveBefore(row, held, child);
     ModKeybindsComboIcon.MoveBefore(row, plus, child);
+    // A row that stands on its own (a HUD quickslot key, in a vertical wrapper) keeps its width: the held key and
+    // the "+" take a fixed width to the left of where the row starts, so the slot stays where the game puts it. A
+    // row inside a row of hints (labels, prompts) grows, as for the game's LB + RB.
+    if standalone {
+      let plusWidth = size.Y * 0.4;
+      plus.SetFitToContent(false);
+      plus.SetSize(plusWidth, size.Y);
+      plus.SetHorizontalAlignment(textHorizontalAlignment.Center);
+      plus.SetVerticalAlignment(textVerticalAlignment.Center);
+      held.SetMargin(-(size.X + plusWidth + 8.0), 0.0, 0.0, 0.0);
+    } else {
+      plus.SetFitToContent(true);
+      held.SetMargin(0.0, 0.0, 0.0, 0.0);
+    }
     return 1;
+  }
+
+  private static func HasVisibleAfter(row: ref<inkCompoundWidget>, child: wref<inkWidget>) -> Bool {
+    let i = ModKeybindsComboIcon.IndexOf(row, child) + 1;
+    while i > 0 && i < row.GetNumChildren() {
+      let w = row.GetWidgetByIndex(i);
+      if w.IsVisible() && NotEquals(w.GetName(), n"ModKeybindsHeldKey") && NotEquals(w.GetName(), n"ModKeybindsHeldPlus") {
+        return true;
+      }
+      i += 1;
+    }
+    return false;
   }
 
   private static func Find(row: ref<inkCompoundWidget>, name: CName) -> ref<inkWidget> {

@@ -19,6 +19,7 @@
 #include <RED4ext/Scripting/Utils.hpp>
 
 #include "InputKeyNames.hpp"
+#include "InputOverrides.hpp"
 
 namespace
 {
@@ -82,6 +83,47 @@ struct IconTexture
 static_assert(sizeof(IconTexture) == 0x20);
 
 using Visuals_t = void (*)(void*);
+
+// gameui::InputHintController::SetData(const DynArray<InputKeyData>& keys, const InputHintData& data): the HUD's
+// input hints (the game's, and every mod's UpdateInputHintEvent / ShowInputHint) get the keys of the hint's
+// action here, one key icon each; a buttonGroup's keys come as two. The hint's action is the CName at 0 of
+// data, its hold indication the byte at 0x51. A key's icon gets the action's name (and is then drawn from the
+// action in UpdateVisuals) only when the hold indication is not 1 and the key is a hold key or the indication
+// is 2.
+constexpr uint8_t kHintDataPattern[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74,
+                                        0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83,
+                                        0xEC, 0x50, 0x49, 0x8B, 0x00, 0x4D, 0x8B, 0xF0, 0x4C, 0x8B, 0xCA, 0x48, 0x8B,
+                                        0xF9, 0x40, 0xB6, 0x01, 0x48, 0x39, 0x81, 0xC8, 0x00, 0x00, 0x00};
+constexpr size_t kHintHold = 0x51;
+struct KeyArray
+{
+    InputKeyData* entries;
+    uint32_t capacity;
+    uint32_t size;
+};
+using HintData_t = uint64_t (*)(void*, KeyArray*, uint8_t*);
+void* g_hintDataTarget = nullptr;
+HintData_t g_hintDataOriginal = nullptr;
+
+// The input system's key text of an action for rich text <Input> tags (tutorials, the Database): with a context
+// (context, action, device) and without (action, device). The text is the keys' EInputKey names without "IK_",
+// several joined by " + "; "None" when the action has no key, which the tag then leaves out.
+constexpr uint8_t kKeyTextPattern[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89,
+                                       0x70, 0x18, 0x48, 0x89, 0x78, 0x20, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x83,
+                                       0x7C, 0x24, 0x60, 0x00, 0x49, 0x8B, 0xF9, 0x49, 0x8B, 0xF0, 0x48, 0x8B, 0xEA,
+                                       0x4C, 0x8B, 0xF9, 0x75};
+constexpr uint8_t kKeyText2Pattern[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89,
+                                        0x70, 0x18, 0x48, 0x89, 0x78, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x30, 0x41,
+                                        0x8B, 0xE9, 0x49, 0x8B, 0xF8, 0x48, 0x8B, 0xF2, 0x4C, 0x8B, 0xF1, 0x45, 0x85,
+                                        0xC9, 0x75};
+using KeyText_t = void* (*)(void*, RED4ext::CString*, uint64_t, uint64_t, uint32_t);
+using KeyText2_t = void* (*)(void*, RED4ext::CString*, uint64_t, uint32_t);
+void* g_keyTextTarget = nullptr;
+KeyText_t g_keyTextOriginal = nullptr;
+void* g_keyText2Target = nullptr;
+KeyText2_t g_keyText2Original = nullptr;
+
+
 using IconTexture_t = bool (*)(void*, const InputKeyData*, IconTexture*, uint32_t);
 
 uint8_t** g_inkSystem = nullptr; // the game's ink::InkSystem pointer, read by UpdateVisuals 0x49 bytes in
@@ -175,6 +217,11 @@ uint32_t HintDevice(void* aInk)
     return manager ? *reinterpret_cast<uint32_t*>(manager + kIconDevice) : 0;
 }
 
+// The key UpdateVisuals got for its action on this thread (ActionKey_Hook sets it): the held key goes in front
+// of a combination's main key only, not of another key of the action the game names first.
+thread_local uint64_t t_shownAction = 0;
+thread_local uint32_t t_shownKey = 0;
+
 // An action bound to a key combination has no single key on that device (the game answers no key, or
 // IK_Count). Its hint shows the combination's main key instead.
 InputKeyData* ActionKey_Hook(void* aInk, InputKeyData* aOut, uint64_t aAction)
@@ -206,6 +253,11 @@ InputKeyData* ActionKey_Hook(void* aInk, InputKeyData* aOut, uint64_t aAction)
         }
     }
 #endif
+    if (aOut)
+    {
+        t_shownAction = aAction;
+        t_shownKey = aOut->key;
+    }
     return result;
 }
 
@@ -264,6 +316,8 @@ void ShowHeldKey(RED4ext::ink::InputDisplayController* aHint, const IconTexture*
 // After the game drew a hint: the held key of an action on a key combination in front of its key.
 void Visuals_Hook(void* aHint)
 {
+    t_shownAction = 0;
+    t_shownKey = 0;
     g_visualsOriginal(aHint);
     auto hint = static_cast<RED4ext::ink::InputDisplayController*>(aHint);
     auto ink = g_inkSystem ? *g_inkSystem : nullptr;
@@ -273,7 +327,9 @@ void Visuals_Hook(void* aHint)
     {
         auto device = *reinterpret_cast<uint32_t*>(manager + kIconDevice);
         std::lock_guard lock(g_mutex);
-        if (auto it = g_combos.find(hint->inputActionName.hash); it != g_combos.end())
+        auto it = g_combos.find(hint->inputActionName.hash);
+        if (it != g_combos.end() && t_shownAction == hint->inputActionName.hash &&
+            t_shownKey == (device == kKeyboardDevice ? it->second.keyboard : it->second.pad))
             modifier = device == kKeyboardDevice ? it->second.keyboardModifier : it->second.padModifier;
     }
     IconTexture texture;
@@ -295,6 +351,123 @@ void Visuals_Hook(void* aHint)
         fflush(g_testLog);
     }
 #endif
+}
+
+// A HUD hint of an action on a combination: the held key's icon in front of the main key's, the way the game
+// draws a controller combination (it lists both of a buttonGroup's buttons). A keyboard combination's row is the
+// main key alone, so its held key is added. When the main key's icon is drawn from the action (UpdateVisuals adds
+// the held key and a "+" there), the list keeps the main key only: each icon drawn from the action shows the whole
+// combination, so a buttonGroup's two showed it twice.
+uint64_t HintData_Hook(void* aHint, KeyArray* aKeys, uint8_t* aData)
+{
+    if (aKeys && aData && aKeys->entries && aKeys->size > 0 && aKeys->size < 8)
+    {
+        ComboKeys combo;
+        bool found = false;
+        {
+            std::lock_guard lock(g_mutex);
+            if (auto it = g_combos.find(*reinterpret_cast<uint64_t*>(aData)); it != g_combos.end())
+            {
+                combo = it->second;
+                found = true;
+            }
+        }
+        if (found)
+        {
+            std::vector<InputKeyData> keys(aKeys->entries, aKeys->entries + aKeys->size);
+            uint8_t hold = aData[kHintHold];
+            bool changed = false;
+            for (auto [key, modifier] : {std::pair{combo.keyboard, combo.keyboardModifier},
+                                         std::pair{combo.pad, combo.padModifier}})
+            {
+                if (!key || !modifier)
+                    continue;
+                auto main = std::find_if(keys.begin(), keys.end(), [&](const auto& k) { return k.key == key; });
+                if (main == keys.end())
+                    continue;
+                bool byAction = hold != 1 && (main->flag != 0 || hold == 2);
+                auto held = std::find_if(keys.begin(), keys.end(), [&](const auto& k) { return k.key == modifier; });
+#ifdef MKM_TEST
+                if (g_testLog)
+                {
+                    fprintf(g_testLog, "hint %s keys %u key %u held %d hold %u byAction %d\n",
+                            RED4ext::CName(*reinterpret_cast<uint64_t*>(aData)).ToString(), aKeys->size, key,
+                            held != keys.end(), hold, byAction);
+                    fflush(g_testLog);
+                }
+#endif
+                if (byAction && held != keys.end())
+                {
+                    keys.erase(held);
+                    changed = true;
+                }
+                else if (!byAction && held == keys.end())
+                {
+                    keys.insert(main, InputKeyData{modifier, 0, {}});
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                KeyArray edited{keys.data(), static_cast<uint32_t>(keys.size()), static_cast<uint32_t>(keys.size())};
+                return g_hintDataOriginal(aHint, &edited, aData);
+            }
+        }
+    }
+    return g_hintDataOriginal(aHint, aKeys, aData);
+}
+
+uint32_t KeyValue(const std::string& aName);
+
+// A row the plugin keeps for an unbound entry has a key no device sends (InputOverrides::IsUnbound); the text
+// named it ("Unknown0A"). Its name is left out, and an action left with no key reads "None", as the game answers
+// for a key binding set to none (the tag is then not drawn).
+void FixKeyText(RED4ext::CString* aOut, uint64_t aAction)
+{
+    if (!aOut || !aOut->c_str())
+        return;
+    std::string text = aOut->c_str();
+#ifdef MKM_TEST
+    if (g_testLog)
+    {
+        fprintf(g_testLog, "keytext %s [%s]\n", RED4ext::CName(aAction).ToString(), text.c_str());
+        fflush(g_testLog);
+    }
+#endif
+    std::vector<std::string> kept;
+    bool dropped = false;
+    for (std::size_t start = 0;;)
+    {
+        auto end = text.find(" + ", start);
+        auto name = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (InputOverrides::IsUnbound(KeyValue("IK_" + name)))
+            dropped = true;
+        else
+            kept.push_back(name);
+        if (end == std::string::npos)
+            break;
+        start = end + 3;
+    }
+    if (!dropped)
+        return;
+    std::string fixed;
+    for (const auto& name : kept)
+        fixed += (fixed.empty() ? "" : " + ") + name;
+    *aOut = RED4ext::CString(fixed.empty() ? "None" : fixed.c_str());
+}
+
+void* KeyText_Hook(void* aSystem, RED4ext::CString* aOut, uint64_t aContext, uint64_t aAction, uint32_t aDevice)
+{
+    auto result = g_keyTextOriginal(aSystem, aOut, aContext, aAction, aDevice);
+    FixKeyText(aOut, aAction);
+    return result;
+}
+
+void* KeyText2_Hook(void* aSystem, RED4ext::CString* aOut, uint64_t aAction, uint32_t aDevice)
+{
+    auto result = g_keyText2Original(aSystem, aOut, aAction, aDevice);
+    FixKeyText(aOut, aAction);
+    return result;
 }
 
 uint32_t KeyValue(const std::string& aName)
@@ -342,6 +515,20 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
                                                    reinterpret_cast<void**>(&g_visualsOriginal)))
             g_visualsTarget = visuals;
     }
+    // Unbound entries in rich text key tags.
+    if (auto at = FindCode(kKeyTextPattern, sizeof(kKeyTextPattern));
+        at && aSdk->hooking->Attach(aHandle, at, reinterpret_cast<void*>(&KeyText_Hook),
+                                    reinterpret_cast<void**>(&g_keyTextOriginal)))
+        g_keyTextTarget = at;
+    if (auto at = FindCode(kKeyText2Pattern, sizeof(kKeyText2Pattern));
+        at && aSdk->hooking->Attach(aHandle, at, reinterpret_cast<void*>(&KeyText2_Hook),
+                                    reinterpret_cast<void**>(&g_keyText2Original)))
+        g_keyText2Target = at;
+    // The held key in the HUD's input hints.
+    auto hintData = FindCode(kHintDataPattern, sizeof(kHintDataPattern));
+    if (hintData && aSdk->hooking->Attach(aHandle, hintData, reinterpret_cast<void*>(&HintData_Hook),
+                                          reinterpret_cast<void**>(&g_hintDataOriginal)))
+        g_hintDataTarget = hintData;
 #ifdef MKM_TEST
     HMODULE self = nullptr;
     wchar_t path[MAX_PATH];
@@ -355,8 +542,9 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
     }
     if (g_testLog)
     {
-        fprintf(g_testLog, "attach actionKey %p visuals %p ink %p icon %p\n", g_actionKeyTarget, g_visualsTarget,
-                static_cast<void*>(g_inkSystem), reinterpret_cast<void*>(g_iconTexture));
+        fprintf(g_testLog, "attach actionKey %p visuals %p ink %p icon %p hintData %p\n", g_actionKeyTarget,
+                g_visualsTarget, static_cast<void*>(g_inkSystem), reinterpret_cast<void*>(g_iconTexture),
+                g_hintDataTarget);
         fflush(g_testLog);
     }
 #endif
@@ -365,6 +553,12 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
 
 void KeyIcons::Detach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
 {
+    if (g_hintDataOriginal && g_hintDataTarget)
+        aSdk->hooking->Detach(aHandle, g_hintDataTarget);
+    if (g_keyTextOriginal && g_keyTextTarget)
+        aSdk->hooking->Detach(aHandle, g_keyTextTarget);
+    if (g_keyText2Original && g_keyText2Target)
+        aSdk->hooking->Detach(aHandle, g_keyText2Target);
     if (g_visualsOriginal && g_visualsTarget)
         aSdk->hooking->Detach(aHandle, g_visualsTarget);
     if (g_actionKeyOriginal && g_actionKeyTarget)

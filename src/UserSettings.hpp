@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,12 +20,18 @@ std::filesystem::path Path();
 
 // Writes a file through a temporary one next to it, so a crash mid-write leaves the old file whole.
 bool WriteFile(const std::filesystem::path& aPath, const std::string& aText);
+bool Archive(const std::filesystem::path& aPath);
+bool HasCompleteWrite(const std::filesystem::path& aPath);
 
 // Moves mod sections from aSource into aStore and writes the rest to aTarget (aSource may be
 // aTarget). Returns false if aSource could not be read as settings. aDefaults (by action name) is
 // stored with the keys: the game writes no defaults for the mod sections. aMirror (entry name ->
 // settings group and option): a single key (or unbound) of such an entry is also written to that
 // game option, so the game keeps the player's keys without this mod.
+// Game-group options only this mod defines (Keybinds::OwnHardCodedOptions). Split keeps them out of
+// UserSettings.json: without the mod an option nobody defines resets every setting.
+void SetOwnOptions(std::set<std::pair<std::string, std::string>> aOptions);
+
 bool Split(const std::filesystem::path& aSource, const std::filesystem::path& aTarget,
            const std::filesystem::path& aStore, const Keybinds::LogFn& aLog,
            const std::map<std::string, std::string>& aDefaults = {},
@@ -45,6 +52,10 @@ std::map<std::string, std::string> SavedKeys(const std::filesystem::path& aStore
 void DropUnrecordedSchemeKeys(const std::filesystem::path& aStore, const std::vector<Keybinds::Action>& aActions,
                               const Keybinds::LogFn& aLog);
 
+// Removes the keys of the named entries from aStore (also their defaults and per-scheme keys): entries
+// that are no longer made (blacklisted opt-in entries).
+void DropKeys(const std::filesystem::path& aStore, const std::vector<std::string>& aNames, const Keybinds::LogFn& aLog);
+
 // The game's controller entries (groups /key_bindings/SettingsModPad...) are kept per control scheme
 // in aStore ("_schemes": {"Agile": {...}}): each scheme is a layout of its own. aScheme is the scheme
 // in use (Legacy, Agile, Alternative); empty keeps them with the other keys.
@@ -62,7 +73,8 @@ struct StoredKey
 // Stores the game's controller keys (groups /key_bindings/SettingsModPad...) in aStore for the scheme in
 // use now. Split leaves them out: a settings write right after a scheme change still holds the previous
 // scheme's keys.
-void StoreGamePadKeys(const std::filesystem::path& aStore, const std::vector<StoredKey>& aKeys, const Keybinds::LogFn& aLog);
+// False when the store could not be written.
+bool StoreGamePadKeys(const std::filesystem::path& aStore, const std::vector<StoredKey>& aKeys, const Keybinds::LogFn& aLog);
 
 // Stores from before 1.7.1 keep the game's controller keys with the other keys: they move into each
 // scheme (an entry that follows the control scheme only into the one in use, its key was set there).

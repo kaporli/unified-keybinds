@@ -14,6 +14,11 @@ private final func IsBlockedByActionWithoutAssignedKey() -> Bool {
 
 @wrapMethod(SettingsSelectorControllerKeyBinding)
 protected cb func OnRelease(e: ref<inkPointerEvent>) -> Bool {
+  // Keys typed into the search box, or pressed for Find key (Search.reds), are not menu input.
+  let search = ModKeybindsSearchState.Get();
+  if search.typing || search.finding {
+    return false;
+  }
   // The game's Controller button on the Controls tab; it does nothing on Key Bindings.
   if e.IsAction(n"controller_settings") && !this.IsListeningForInput() {
     let v = this.m_SettingsEntry as ConfigVarName;
@@ -44,7 +49,9 @@ private func ModKeybindsUnbindHint(i: Int32) -> Void {
   if IsDefined(this.m_buttonHintsController.RemoveItem(n"controller_settings")) {
     this.m_buttonHintsController.RemoveButtonHint(n"controller_settings");
   }
-  if i >= 0 && i < ArraySize(this.m_menusList) && Equals(this.m_menusList[i], this.m_settingGroupName_KeyBindings) {
+  let keyBindings = i >= 0 && i < ArraySize(this.m_menusList) && Equals(this.m_menusList[i], this.m_settingGroupName_KeyBindings);
+  if keyBindings {
     this.m_buttonHintsController.AddButtonHint(n"controller_settings", "Unbind");
   }
+  this.ModKeybindsSearchHints(keyBindings);
 }

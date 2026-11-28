@@ -10,12 +10,17 @@ module ModKeybindsMenu
 @wrapMethod(GenericMessageNotification)
 protected cb func OnInitialize() -> Bool {
   let result = wrappedMethod();
+  // Find button (Search.reds): the same popup waits for keys and shows them as they are held.
+  if IsDefined(this.m_data) && Equals(this.m_data.title, GetLocalizedTextByKey(n"UI-Settings-KeyBindings")) && ModKeybindsSearchState.Get().finding {
+    this.ModKeybindsSetupFind();
+    return result;
+  }
   let message = inkWidgetRef.Get(this.m_message) as inkText;
   let title = inkWidgetRef.Get(this.m_title) as inkText;
   let parent = IsDefined(message) ? message.GetParentWidget() as inkCompoundWidget : null;
   let first: String;
   let rest: String;
-  if !IsDefined(this.m_data) || !IsDefined(parent) || !IsDefined(title) || NotEquals(this.m_data.title, "Unified Keybinds")
+  if !IsDefined(this.m_data) || !IsDefined(parent) || !IsDefined(title) || NotEquals(this.m_data.title, GetLocalizedTextByKey(n"UI-Settings-KeyBindings"))
     || !StrSplitFirst(this.m_data.message, "\n", first, rest) {
     return result;
   }
@@ -86,4 +91,183 @@ protected cb func OnInitialize() -> Bool {
     text.Reparent(row, -1);
   }
   return result;
+}
+
+// ---- Find button -------------------------------------------------------------------------------
+// Under the message, the keys or buttons held right now, as the menu's key icons. Keys already down
+// when the popup opens count once released and pressed again. The first key held and one pressed
+// with it make a combination. When all are released the popup closes and they become the search.
+// Every button is a search: the popup's own Cancel (B, Escape, its button) is turned off.
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsFind: Bool;
+
+// The popup's buttons and actions (proceed, cancel) do nothing while it waits for keys.
+@wrapMethod(GenericMessageNotification)
+protected cb func OnHandlePressInput(evt: ref<inkPointerEvent>) -> Bool {
+  if this.m_modKeybindsFind {
+    return false;
+  }
+  return wrappedMethod(evt);
+}
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsKeys: wref<inkText>;
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsIgnore: array<String>;
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsSeq: array<String>;
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsTick: ref<inkAnimProxy>;
+
+@addField(GenericMessageNotification)
+private let m_modKeybindsDone: Bool;
+
+@addMethod(GenericMessageNotification)
+private func ModKeybindsSetupFind() -> Void {
+  let message = inkWidgetRef.Get(this.m_message) as inkText;
+  let parent = IsDefined(message) ? message.GetParentWidget() as inkCompoundWidget : null;
+  if !IsDefined(parent) {
+    return;
+  }
+  this.m_modKeybindsFind = true;
+  inkWidgetRef.SetVisible(this.m_buttonCancel, false);
+  let row = new inkHorizontalPanel();
+  row.SetName(n"modKeybindsFindRow");
+  let margin = message.GetMargin();
+  row.SetMargin(margin.left, 24.0, margin.right, margin.bottom);
+  row.SetHAlign(message.GetHAlign());
+  row.SetChildMargin(new inkMargin(0.0, 0.0, 24.0, 0.0));
+  let index = 0;
+  let i = 0;
+  while i < parent.GetNumChildren() {
+    if Equals(parent.GetWidgetByIndex(i), message) {
+      index = i + 1;
+    }
+    i += 1;
+  }
+  row.Reparent(parent, index);
+  let size = message.GetFontSize();
+  let keys = Reflection.GetClass(n"inkRichTextBoxWidget").MakeHandle() as inkText;
+  if !IsDefined(keys) {
+    keys = new inkText();
+  }
+  keys.SetFontFamily("base\\gameplay\\gui\\fonts\\raj\\raj.inkfontfamily", message.GetFontStyle());
+  keys.SetFontSize(Cast<Int32>(Cast<Float>(size) * 2.2));
+  // The cyan of the menu's key icons.
+  keys.SetTintColor(new HDRColor(0.368, 0.964, 1.0, 1.0));
+  keys.SetVAlign(inkEVerticalAlign.Center);
+  keys.SetFitToContent(true);
+  keys.SetVisible(false);
+  keys.Reparent(row, -1);
+  this.m_modKeybindsKeys = keys;
+  this.m_modKeybindsIgnore = this.ModKeybindsDown();
+  // A tick every frame (as Codeware's text input does it): the plugin reports the keys down.
+  let tick = new inkAnimTextValueProgress();
+  tick.SetStartProgress(0.0);
+  tick.SetEndProgress(0.0);
+  tick.SetDuration(1.0 / 60.0);
+  let def = new inkAnimDef();
+  def.AddInterpolator(tick);
+  let options: inkAnimOptions;
+  options.loopInfinite = true;
+  options.loopType = inkanimLoopType.Cycle;
+  this.m_modKeybindsTick = message.PlayAnimationWithOptions(def, options);
+  this.m_modKeybindsTick.RegisterToCallback(inkanimEventType.OnStartLoop, this, n"OnModKeybindsFindTick");
+}
+
+@addMethod(GenericMessageNotification)
+private func ModKeybindsDown() -> array<String> {
+  let down: array<String>;
+  // Native results go into a variable first: used inline the call doesn't run.
+  let raw = ModKeybindsMenu_KeysDown(ModKeybindsSearchState.Get().findPad);
+  if StrLen(raw) > 0 {
+    down = StrSplit(raw, "+");
+  }
+  return down;
+}
+
+@addMethod(GenericMessageNotification)
+protected cb func OnModKeybindsFindTick(anim: ref<inkAnimProxy>) -> Bool {
+  let state = ModKeybindsSearchState.Get();
+  // Closed already (Cancel), or done.
+  if this.m_modKeybindsDone || !state.finding {
+    this.ModKeybindsStopFind();
+    return false;
+  }
+  // Every button is a search, so the controller can't cancel. Escape on the keyboard closes the
+  // popup without one (a controller put down or unplugged).
+  if state.findPad {
+    let other = ModKeybindsMenu_KeysDown(false);
+    let otherKeys = StrSplit(other, "+");
+    if ArrayContains(otherKeys, "IK_Escape") {
+      this.ModKeybindsStopFind();
+      state.found = "";
+      this.Close(GenericMessageNotificationResult.Cancel);
+      return false;
+    }
+  }
+  let down = this.ModKeybindsDown();
+  let still: array<String>;
+  for key in this.m_modKeybindsIgnore {
+    if ArrayContains(down, key) {
+      ArrayPush(still, key);
+    }
+  }
+  this.m_modKeybindsIgnore = still;
+  let changed = false;
+  for key in down {
+    if !ArrayContains(this.m_modKeybindsIgnore, key) && !ArrayContains(this.m_modKeybindsSeq, key) && ArraySize(this.m_modKeybindsSeq) < 2 {
+      ArrayPush(this.m_modKeybindsSeq, key);
+      changed = true;
+    }
+  }
+  if changed {
+    this.ModKeybindsDrawKeys(state);
+  }
+  if ArraySize(this.m_modKeybindsSeq) == 0 {
+    return false;
+  }
+  for key in this.m_modKeybindsSeq {
+    if ArrayContains(down, key) {
+      return false;
+    }
+  }
+  // All released: the key or combination is the search.
+  this.ModKeybindsStopFind();
+  let one = ArraySize(this.m_modKeybindsSeq) == 1;
+  let id = one ? this.m_modKeybindsSeq[0] : this.m_modKeybindsSeq[0] + "+" + this.m_modKeybindsSeq[1];
+  // Native results go into a variable first: used inline the call doesn't run.
+  let text = ModKeybindsMenu_KeyText(StringToName(id));
+  state.found = text;
+  this.Close(GenericMessageNotificationResult.OK);
+  return false;
+}
+
+@addMethod(GenericMessageNotification)
+private func ModKeybindsDrawKeys(state: ref<ModKeybindsSearchState>) -> Void {
+  if !IsDefined(this.m_modKeybindsKeys) {
+    return;
+  }
+  let text = "";
+  for key in this.m_modKeybindsSeq {
+    if StrLen(text) > 0 {
+      text += "  +  ";
+    }
+    text += IsDefined(state.menu) ? state.menu.ModKeybindsKeyTag(StringToName(key)) : key;
+  }
+  this.m_modKeybindsKeys.SetText(text);
+  this.m_modKeybindsKeys.SetVisible(StrLen(text) > 0);
+}
+
+@addMethod(GenericMessageNotification)
+private func ModKeybindsStopFind() -> Void {
+  this.m_modKeybindsDone = true;
+  if IsDefined(this.m_modKeybindsTick) {
+    this.m_modKeybindsTick.Stop();
+    this.m_modKeybindsTick = null;
+  }
 }

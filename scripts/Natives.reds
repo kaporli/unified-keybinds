@@ -46,6 +46,9 @@ public static native func ModKeybindsMenu_Watch(pad: Bool) -> Void
 // The two keys pressed together while the entry waited ("IK_Q+IK_E", "IK_Pad_LeftShoulder+IK_Pad_A_CROSS"), or empty; ends the watch
 public static native func ModKeybindsMenu_Combo() -> String
 
+// The keys down right now, joined with "+" ("IK_LControl+IK_K"), or empty: keyboard and mouse, or the controller (pad: XInput). Left mouse button left out
+public static native func ModKeybindsMenu_KeysDown(pad: Bool) -> String
+
 // Entries that may share their key with another action: the keyboard and controller entries of the (Hold) bindings
 public static native func ModKeybindsMenu_HoldShareNames() -> array<CName>
 
@@ -63,11 +66,25 @@ public static native func ModKeybindsMenu_ConflictNotice(text: String) -> Bool
 // that device; shared: comma list of the actions on its shared key, - for none)
 public static native func ModKeybindsMenu_HoldRules() -> array<String>
 
+// Changes each time the buttons change which actions share them (ModKeybindsMenu_HoldRules then differs)
+public static native func ModKeybindsMenu_HoldRulesVersion() -> Int32
+
 // Hold-only actions whose hold doesn't count while a prompt on their key shows
 public static native func ModKeybindsMenu_SetHoldBlocked(actions: array<CName>) -> Void
 
-// The device in use changed (true: a controller). Hold-only controller buttons follow it
+// A menu's hint for an action appeared (delta 1) or went (-1): the other actions on a hold action's key give way.
+// generation: the one the plugin returned when the hint appeared (a hint from before a session end is ignored);
+// returns the current one.
+public static native func ModKeybindsMenu_HoldHint(action: CName, delta: Int32, generation: Int32) -> Int32
+
+// The device in use changed (true: a controller). An event made by the plugin without a key takes it
 public static native func ModKeybindsMenu_SetDevice(pad: Bool) -> Void
+
+// A state the game's own Toggle Aiming ends on (scene, vehicle), or the session's end: the "(Toggle)" entries let go
+public static native func ModKeybindsMenu_ReleaseToggles() -> Void
+
+// A menu closed: latches of the "(Toggle)" entries the menu let go are pressed again
+public static native func ModKeybindsMenu_ResumeToggles() -> Void
 
 // False while a session starts or ends: keys set then are applied once it is true again
 public static native func ModKeybindsMenu_SetStable(stable: Bool) -> Void

@@ -196,14 +196,18 @@ private func ModKeybindsListening() -> Bool {
 private func PopulateCategorySettingsOptions(idx: Int32) -> Void {
   let i = idx < 0 ? this.m_groupsSelectorCtrl.GetToggledIndex() : idx;
   if i < 0 || i >= ArraySize(this.m_data) || NotEquals(this.m_data[i].groupPath, n"/key_bindings") {
+    this.ModKeybindsShowSearch(false);
     wrappedMethod(idx);
     return;
   }
+  this.ModKeybindsShowSearch(true);
   let all = this.m_data[i];
   let padNames = ModKeybindsMenu_PadNames();
   let names = ModKeybindsMenu_Names();
-  this.m_data[i] = ModKeybindsPad.Filter(all, padNames, names, this.m_modKeybindsPadMode);
+  // The device's entries, then the search and filter (Search.reds).
+  this.m_data[i] = this.ModKeybindsSearchFilter(ModKeybindsPad.Filter(all, padNames, names, this.m_modKeybindsPadMode));
   wrappedMethod(idx);
+  this.ModKeybindsNoMatches(this.m_data[i]);
   this.m_data[i] = all;
 }
 

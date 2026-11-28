@@ -3,3 +3,9 @@ package/
 dist/
 *.bak*
 build-test/
+build-diag/
+build-stats/
+package-diag/
+package-stats/
+handover.md
+CLAUDE.md

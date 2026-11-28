@@ -41,6 +41,9 @@ void SetStable(bool aStable);
 // leaves only one: the other is bound again after a restart.
 bool Dropped(const std::string& aName, const std::vector<std::string>& aMappings);
 
+// True for the key codes unbound rows get (no device sends them).
+bool IsUnbound(uint32_t aKey);
+
 #ifdef MKM_TEST
 // Test builds: every button of a mapping as the input manager holds it now:
 // "<key>|<keyFull>|<overridableUI hash>".

@@ -29,6 +29,9 @@ public func OnSettingsNotify(status: ConfigNotificationType) -> Void {
       // Only entries the reset emptied.
       if StrBeginsWith(NameToString(groups[i]), path) && (Equals(value, n"None") || Equals(value, n"IK_None")) {
         v.SetValue(defaults[i]);
+      } else if StrBeginsWith(NameToString(groups[i]), path) && IsDefined(v) && Equals(defaults[i], n"IK_None") {
+        // An entry unbound by default ((Hold), (Toggle)): the reset gave it the key it started the session with.
+        v.SetValue(n"IK_None");
       }
       i += 1;
     }

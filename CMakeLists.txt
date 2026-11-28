@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(ModKeybindsMenu VERSION 2.1.0 LANGUAGES CXX)
+project(ModKeybindsMenu VERSION 2.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,20 @@ add_library(ModKeybindsMenu SHARED
   deps/pugixml/src/pugixml.cpp
 )
 
-target_include_directories(ModKeybindsMenu PRIVATE deps/pugixml/src deps/json)
+# The opt-in entry exceptions are compiled in from data/hold-toggle-exceptions.json: a missing or broken file
+# fails the build instead of bringing blacklisted entries back at run time.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(GEN "${CMAKE_BINARY_DIR}/generated")
+add_custom_command(
+  OUTPUT "${GEN}/HoldToggleExceptions.hpp"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${GEN}"
+  COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/hold_toggle_exceptions.py"
+          "${CMAKE_SOURCE_DIR}/data/hold-toggle-exceptions.json" "${GEN}/HoldToggleExceptions.hpp"
+  DEPENDS "${CMAKE_SOURCE_DIR}/data/hold-toggle-exceptions.json" "${CMAKE_SOURCE_DIR}/tools/hold_toggle_exceptions.py"
+  VERBATIM)
+target_sources(ModKeybindsMenu PRIVATE "${GEN}/HoldToggleExceptions.hpp")
+
+target_include_directories(ModKeybindsMenu PRIVATE deps/pugixml/src deps/json "${GEN}")
 target_compile_definitions(ModKeybindsMenu PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 
 # Test builds read back live input mappings (natives ModKeybindsMenu_TestMapping, ModKeybindsMenu_TestHash).
@@ -36,13 +49,20 @@ option(MKM_TEST "Build test natives" OFF)
 if(MKM_TEST)
   target_compile_definitions(ModKeybindsMenu PRIVATE MKM_TEST)
 endif()
-# Diagnostic builds log every write to the game's accepted event lists to a file of their own, flushed per
-# line, and package into package-diag/.
-option(MKM_DIAG "Build with the accepted events log" OFF)
+# Diagnostic builds log the event filter's decisions and the events it makes to a file of their own, flushed
+# per line, and package into package-diag/.
+option(MKM_DIAG "Build with the event filter log" OFF)
 set(PKG_ROOT "${CMAKE_SOURCE_DIR}/package")
 if(MKM_DIAG)
   target_compile_definitions(ModKeybindsMenu PRIVATE MKM_DIAG)
   set(PKG_ROOT "${CMAKE_SOURCE_DIR}/package-diag")
+endif()
+# Lock statistics builds log the event delivery lock's wait and hold times every 10 s and package into
+# package-stats/.
+option(MKM_LOCKSTATS "Build with event delivery lock statistics" OFF)
+if(MKM_LOCKSTATS)
+  target_compile_definitions(ModKeybindsMenu PRIVATE MKM_LOCKSTATS)
+  set(PKG_ROOT "${CMAKE_SOURCE_DIR}/package-stats")
 endif()
 target_compile_options(ModKeybindsMenu PRIVATE /W3 /utf-8)
 target_link_libraries(ModKeybindsMenu PRIVATE RED4ext::SDK shell32 ole32)

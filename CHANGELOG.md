@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.2.0 (2026-11-28)
+
+Opt-in (Hold) and (Toggle) entries, search, and safer settings storage.
+
+- Opt-in (Hold) entries for on-foot and vehicle actions the game gives a hold (Holster Weapon, Jump, Weapon 1-4, Call Vehicle, Radio, Exit Vehicle, ...), keyboard and controller, unbound by default. Put one on another action's key: tap does that action, hold does this one, for example Reload on a tap of R and Holster Weapon on a hold. The hold takes the game's 0.3 s, then the action acts as if its own key had been held that long.
+- Opt-in Aim (Toggle), keyboard and controller, unbound by default: a press keeps aiming, the next press lets go. It ends where the game's Toggle Aiming ends (some scenes and vehicle states), on death and on loading, and stays on through menus. Shoot, Open Map, Skip Dialogue and Cycle Weapon get no (Toggle) entry: they don't work latched.
+- Search and filters on the Key Bindings tab: All Items, Warning (conflicts) and None (unbound), and a search box for names, sections and key names. On a controller, Find button waits for a button or combination.
+- Controller entries for mod mappings that only have a controller button, for example Ultimate Third Person Project's shoulder swap and Custom Quickslots' buttons, named with the mod's own label.
+- Escape at a computer or terminal in close-up view closes it without opening the pause menu (while Cancel is on Escape).
+- While a menu shows a hold hint on a key (for example an upgrade on E), holding the key does what the hint says instead of the menu's other action on that key.
+- Conflicts, search and popups use the game's own texts.
+- Settings storage: a failed write never leaves a damaged UserSettings.json, and keys that could not be saved (file not writable) are kept and saved as soon as the file is writable again, with an error in the log.
+- Keyboard and mouse combinations work like a modifier: hold the first key as long as you like, then press the second. The first key's own action acts at once (before, it waited 0.5 s, and a combination failed when the first key was held longer). While the first key is held, the second key's own action is left out. Controller combinations stay as before (both buttons within 0.5 s).
+- The HUD's input hints (bottom right, the game's and mods' such as Let There Be Flight, Auto Drive Enhanced and Gorilla Akimbo) show both keys of a keyboard combination, as the game shows a controller combination. They showed the last key only.
+- Fix: tutorial and Database texts named an unbound entry's key "Unknown0A"; they now leave it out, as the game does for a binding set to none.
+- Fix: a hold hint on a controller combination (for example Exit on LB + B) showed the combination twice, and a hint of an action with a combination put the held key in front of the action's other key too.
+- Fix: a combination on an entry that Mod Settings also lists (Let There Be Flight, Auto Drive Enhanced, Immersive Timeskip, ...) did nothing in game; Mod Settings put the single key back.
+- Fix: the Warning count and list grew on every Apply and device switch, and the controller view listed keyboard keys.
+
 ## 2.1.0 (2026-11-18)
 
 Entries for the keys No More Hard-coded Keybinds and the game left fixed, on keyboard and controller.
