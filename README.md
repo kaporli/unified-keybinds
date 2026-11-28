@@ -35,7 +35,7 @@ Images: keyboard left, controller right.
   ![Crouch (Hold) and Dodge/Dash on one key](screenshots/shared-key.png)
 
 - **Opt-in (Hold) entries** for on-foot and vehicle actions the game gives a hold (Holster Weapon, Jump, Weapon 1-4, Call Vehicle, ...): unbound by default, on both devices. Put one on another action's key: tap does that action, hold does this one, for example Reload on a tap of R and Holster Weapon on a hold.
-- **Opt-in (Toggle) entries** for actions the game only has as a hold (Aim, ...): unbound by default, on both devices. A press keeps the action held, the next press lets it go.
+- **Opt-in Aim (Toggle)**: unbound by default, on both devices. A press keeps aiming, the next press lets go.
 
   ![Aim, Aim (Hold) and Aim (Toggle)](screenshots/opt-in-entries.png)
 
@@ -47,9 +47,11 @@ Images: keyboard left, controller right.
 
   ![Search](screenshots/search.png)
 
+- **Menu hold hints win**: where a menu shows a hold hint on a key (an upgrade on E), holding the key does what the hint says.
+- **Escape at a computer** in close-up view closes it without opening the pause menu.
 - **Unbind** any entry: point at it and press **X** (Square on a controller). **Defaults** restores it.
 - **Sync** with Mod Settings, Native Settings UI and Redscript Configuration Framework, both ways.
-- Changes apply at once. Keys are stored in a separate file with a backup. No game or mod files are changed.
+- Changes apply at once. Keys are stored in a separate file with a backup, and a failed save never damages your settings. No game or mod files are changed.
 
 ## Supported keybind sources
 
