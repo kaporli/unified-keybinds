@@ -22,7 +22,7 @@ Images: keyboard left, controller right.
 
   ![Entries for hard-coded keys](screenshots/new-entries.png)
 
-- **Controller rebinding**, vanilla and mod, per control scheme (Classic, Dynamic, Alternative). The menu shows buttons while you use a controller, keys while you use the keyboard. Mod actions with only a controller button get an entry too.
+- **Controller rebinding**, vanilla and mod, per control scheme (Classic, Dynamic, Alternative). The menu shows buttons while you use a controller, keys while you use the keyboard. Game actions with only a keyboard key (Quick Save, Quick Load, Weapon 1-4, ...) get a controller entry, unbound by default, and so do mod actions with only a controller button.
 
   ![Controller entries for a mod's buttons](screenshots/controller-only-entries.png)
 
