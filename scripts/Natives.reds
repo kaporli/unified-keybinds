@@ -40,13 +40,13 @@ public static native func ModKeybindsMenu_PadScheme() -> CName
 public static native func ModKeybindsMenu_SetScheme(scheme: String) -> Bool
 
 
-// Starts watching the keyboard and mouse, or the controller (pad: XInput), while an entry waits for a key
+// Starts watching the keyboard and mouse, or the controller (pad: the game's raw input, any controller), while an entry waits for a key
 public static native func ModKeybindsMenu_Watch(pad: Bool) -> Void
 
 // The two keys pressed together while the entry waited ("IK_Q+IK_E", "IK_Pad_LeftShoulder+IK_Pad_A_CROSS"), or empty; ends the watch
 public static native func ModKeybindsMenu_Combo() -> String
 
-// The keys down right now, joined with "+" ("IK_LControl+IK_K"), or empty: keyboard and mouse, or the controller (pad: XInput). Left mouse button left out
+// The keys down right now, joined with "+" ("IK_LControl+IK_K"), or empty: keyboard and mouse, or the controller (pad: the game's raw input, any controller). Left mouse button left out
 public static native func ModKeybindsMenu_KeysDown(pad: Bool) -> String
 
 // Entries that may share their key with another action: the keyboard and controller entries of the (Hold) bindings
@@ -89,7 +89,7 @@ public static native func ModKeybindsMenu_ResumeToggles() -> Void
 // False while a session starts or ends: keys set then are applied once it is true again
 public static native func ModKeybindsMenu_SetStable(stable: Bool) -> Void
 
-// Short text of a key, keyboard or controller: "LB", "F3", a combination as "LB + A"
+// Short text of a key, keyboard or controller: "LB", "F3", a combination as "LB + A" ("L1 + Cross" while a PlayStation controller is the one in use)
 public static native func ModKeybindsMenu_KeyText(key: CName) -> String
 
 // True when the entry takes a key combination (a button mapping, not a key Native Settings UI or RCF reads, not a trigger)

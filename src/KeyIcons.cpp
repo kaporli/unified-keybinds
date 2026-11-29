@@ -1,8 +1,10 @@
 #include "KeyIcons.hpp"
 
 #include <Windows.h>
+#include <intrin.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -44,6 +46,8 @@ constexpr uint8_t kActionKeyPattern[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8
 constexpr size_t kIconManager = 0x210;
 constexpr size_t kIconDevice = 0x1F8;
 constexpr uint32_t kKeyboardDevice = 1;
+constexpr uint32_t kOrbis = 2;    // PlayStation 4 controller
+constexpr uint32_t kProspero = 9; // PlayStation 5 controller
 // From EInputKey IK_Count up: the game's answers for an action whose first button of a device is no
 // key (340 on the controller, 341 on the keyboard).
 constexpr uint32_t kNoKey = 340;
@@ -126,6 +130,22 @@ KeyText2_t g_keyText2Original = nullptr;
 
 using IconTexture_t = bool (*)(void*, const InputKeyData*, IconTexture*, uint32_t);
 
+// The icon of a key in rich text (<Input key="..."> tags, as the Key Bindings menu's PrepareInputTag writes them): its
+// element asks InputKeyIconManager::GetInputKeyIconTextureData (manager, key, texture, device) for its key every frame,
+// 0xB0 bytes in, with a device of its own: the Xbox One controller (3) for a controller key, on any controller. The
+// game's hints ask with device 0, the controller in use.
+constexpr uint8_t kRichIconPattern[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00,
+                                        0x0F, 0x57, 0xC0, 0x48, 0x83, 0x64, 0x24, 0x30, 0x00, 0x4C, 0x8B, 0xD2, 0x48,
+                                        0x83, 0x64, 0x24, 0x38, 0x00, 0x48, 0x8B, 0xD9, 0x44, 0x8B, 0x89, 0xA0, 0x01,
+                                        0x00, 0x00};
+constexpr size_t kRichIconWild = 9; // the 4 bytes of the ink system's address
+constexpr size_t kRichIconCall = 0xB0;
+constexpr uint32_t kFirstPadKey = 136; // IK_Pad_A_CROSS
+constexpr uint32_t kLastPadKey = 155;  // IK_Pad_Last
+void* g_richIconReturn = nullptr; // where the rich text element's call returns to
+IconTexture_t g_iconOriginal = nullptr;
+std::atomic<uint32_t> g_lastPad = 0; // the controller the icons were last drawn for (EInputDevice)
+
 uint8_t** g_inkSystem = nullptr; // the game's ink::InkSystem pointer, read by UpdateVisuals 0x49 bytes in
 constexpr size_t kVisualsInkSystem = 0x49;
 void* g_visualsTarget = nullptr;
@@ -196,6 +216,23 @@ bool InTable(uint8_t* aManager, uint32_t aKey)
         index = *reinterpret_cast<uint32_t*>(entry);
     }
     return false;
+}
+
+// A controller key's icon in rich text is drawn for the controller in use, as the game's hints draw it: a PlayStation
+// controller's buttons on a PlayStation controller. Read from the icon manager (the last controller while the keyboard
+// is in use). Other keys, and every other caller, are left as they are.
+bool IconTexture_Hook(void* aManager, const InputKeyData* aKey, IconTexture* aOut, uint32_t aDevice)
+{
+    if (_ReturnAddress() == g_richIconReturn && aDevice > kKeyboardDevice && aKey && aKey->key >= kFirstPadKey &&
+        aKey->key <= kLastPadKey)
+    {
+        auto device = *reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(aManager) + kIconDevice);
+        if (device > kKeyboardDevice)
+            g_lastPad = device;
+        if (auto pad = g_lastPad.load())
+            aDevice = pad;
+    }
+    return g_iconOriginal(aManager, aKey, aOut, aDevice);
 }
 
 void* GetName_Hook(void* aManager, void* aOut, const InputKeyData* aData)
@@ -515,6 +552,17 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
                                                    reinterpret_cast<void**>(&g_visualsOriginal)))
             g_visualsTarget = visuals;
     }
+    // Controller keys in rich text key tags (the Key Bindings menu's controller entries) drawn for the controller in use.
+    if (g_iconTexture)
+    {
+        auto rest = FindCode(kRichIconPattern + kRichIconWild + 4, sizeof(kRichIconPattern) - kRichIconWild - 4);
+        auto rich = rest ? rest - kRichIconWild - 4 : nullptr;
+        if (rich && memcmp(rich, kRichIconPattern, kRichIconWild) == 0 &&
+            CallTarget(rich, kRichIconCall) == reinterpret_cast<uint8_t*>(g_iconTexture) &&
+            aSdk->hooking->Attach(aHandle, reinterpret_cast<void*>(g_iconTexture),
+                                  reinterpret_cast<void*>(&IconTexture_Hook), reinterpret_cast<void**>(&g_iconOriginal)))
+            g_richIconReturn = rich + kRichIconCall + 5;
+    }
     // Unbound entries in rich text key tags.
     if (auto at = FindCode(kKeyTextPattern, sizeof(kKeyTextPattern));
         at && aSdk->hooking->Attach(aHandle, at, reinterpret_cast<void*>(&KeyText_Hook),
@@ -563,8 +611,18 @@ void KeyIcons::Detach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
         aSdk->hooking->Detach(aHandle, g_visualsTarget);
     if (g_actionKeyOriginal && g_actionKeyTarget)
         aSdk->hooking->Detach(aHandle, g_actionKeyTarget);
+    if (g_iconOriginal && g_richIconReturn)
+        aSdk->hooking->Detach(aHandle, reinterpret_cast<void*>(g_iconTexture));
     if (g_original && g_target)
         aSdk->hooking->Detach(aHandle, g_target);
+}
+
+bool KeyIcons::PlayStation()
+{
+    auto device = g_inkSystem ? HintDevice(*g_inkSystem) : 0;
+    if (device > kKeyboardDevice)
+        g_lastPad = device;
+    return g_lastPad == kOrbis || g_lastPad == kProspero;
 }
 
 void KeyIcons::SetCombos(const std::vector<Combo>& aCombos)

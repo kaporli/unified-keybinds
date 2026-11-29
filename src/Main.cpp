@@ -1,5 +1,4 @@
 #include <Windows.h>
-#include <Xinput.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -1518,42 +1517,15 @@ std::string KeyName(int aVk)
     return {};
 }
 
-// Controller buttons as XInput reports them. Triggers stay out: a trigger is an axis to the game.
-const std::pair<WORD, const char*> kPadButtons[] = {
-    {XINPUT_GAMEPAD_A, "IK_Pad_A_CROSS"},          {XINPUT_GAMEPAD_B, "IK_Pad_B_CIRCLE"},
-    {XINPUT_GAMEPAD_X, "IK_Pad_X_SQUARE"},         {XINPUT_GAMEPAD_Y, "IK_Pad_Y_TRIANGLE"},
-    {XINPUT_GAMEPAD_LEFT_SHOULDER, "IK_Pad_LeftShoulder"}, {XINPUT_GAMEPAD_RIGHT_SHOULDER, "IK_Pad_RightShoulder"},
-    {XINPUT_GAMEPAD_LEFT_THUMB, "IK_Pad_LeftThumb"},       {XINPUT_GAMEPAD_RIGHT_THUMB, "IK_Pad_RightThumb"},
-    {XINPUT_GAMEPAD_START, "IK_Pad_Start"},        {XINPUT_GAMEPAD_BACK, "IK_Pad_Back_Select"},
-    {XINPUT_GAMEPAD_DPAD_UP, "IK_Pad_DigitUp"},    {XINPUT_GAMEPAD_DPAD_DOWN, "IK_Pad_DigitDown"},
-    {XINPUT_GAMEPAD_DPAD_LEFT, "IK_Pad_DigitLeft"}, {XINPUT_GAMEPAD_DPAD_RIGHT, "IK_Pad_DigitRight"}};
-
-constexpr uint32_t kLeftTriggerDown = 1u << 16;
-constexpr uint32_t kRightTriggerDown = 1u << 17;
-
-// Buttons held on any connected controller. Loaded at run time, so the plugin starts without XInput.
-uint32_t PadButtonsDown(bool aTriggers)
-{
-    using XInputGetState_t = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
-    static auto getState = [] {
-        auto dll = LoadLibraryW(L"xinput1_4.dll");
-        return dll ? reinterpret_cast<XInputGetState_t>(GetProcAddress(dll, "XInputGetState")) : nullptr;
-    }();
-    uint32_t down = 0;
-    for (DWORD i = 0; getState && i < XUSER_MAX_COUNT; ++i)
-    {
-        XINPUT_STATE state{};
-        if (getState(i, &state) == ERROR_SUCCESS)
-        {
-            down |= state.Gamepad.wButtons;
-            if (aTriggers && state.Gamepad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
-                down |= kLeftTriggerDown;
-            if (aTriggers && state.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
-                down |= kRightTriggerDown;
-        }
-    }
-    return down;
-}
+// Controller buttons a combination or a search takes, by EInputKey (136 is IK_Pad_A_CROSS, the table names it
+// IK_Pad_First). The sticks' axes stay out.
+const std::pair<uint16_t, const char*> kPadButtons[] = {
+    {136, "IK_Pad_A_CROSS"},      {137, "IK_Pad_B_CIRCLE"},      {138, "IK_Pad_X_SQUARE"},
+    {139, "IK_Pad_Y_TRIANGLE"},   {140, "IK_Pad_Start"},         {141, "IK_Pad_Back_Select"},
+    {142, "IK_Pad_DigitUp"},      {143, "IK_Pad_DigitDown"},     {144, "IK_Pad_DigitLeft"},
+    {145, "IK_Pad_DigitRight"},   {146, "IK_Pad_LeftThumb"},     {147, "IK_Pad_RightThumb"},
+    {148, "IK_Pad_LeftShoulder"}, {149, "IK_Pad_RightShoulder"}, {150, "IK_Pad_LeftTrigger"},
+    {151, "IK_Pad_RightTrigger"}};
 
 // Names of the keys down now: keyboard and mouse, or controller buttons.
 std::vector<std::string> KeysDown(bool aPad, bool aTriggers = false)
@@ -1565,16 +1537,15 @@ std::vector<std::string> KeysDown(bool aPad, bool aTriggers = false)
     };
     if (aPad)
     {
-        auto down = PadButtonsDown(aTriggers);
-        for (const auto& [bit, name] : kPadButtons)
+        // The game's own input, so every controller it reads counts (XInput sees no PlayStation controller).
+        for (auto key : AcceptedEvents::PadKeysDown(aTriggers))
         {
-            if (down & bit)
-                add(name);
+            for (const auto& [value, name] : kPadButtons)
+            {
+                if (value == key)
+                    add(name);
+            }
         }
-        if (down & kLeftTriggerDown)
-            add("IK_Pad_LeftTrigger");
-        if (down & kRightTriggerDown)
-            add("IK_Pad_RightTrigger");
         return out;
     }
     for (int vk = 1; vk < 256; ++vk)
@@ -1705,7 +1676,7 @@ void Native_KeyText(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext
     RED4ext::GetParameter(aFrame, &key);
     aFrame->code++;
     if (aOut)
-        *aOut = RED4ext::CString(Keybinds::KeyText(key.ToString()).c_str());
+        *aOut = RED4ext::CString(Keybinds::KeyText(key.ToString(), KeyIcons::PlayStation()).c_str());
 }
 
 bool IsCombo(const Keybinds::Action& aAction, const std::string& aKey)
@@ -2033,6 +2004,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
             Log("ERROR: the game's input event functions were not found (other game version?): (Hold) entries and shared keys are off, the game's input is left as it is");
         else
             Log("Event filter: event delivery hook");
+        if (!AcceptedEvents::AttachRaw(aSdk, aHandle))
+            Log("ERROR: the game's raw input function was not found (other game version?): controller combinations can't be recorded and Find key takes no controller button");
         if (!KeyIcons::Attach(aSdk, aHandle))
             Log("Could not guard the game's key icon lookup (other game version?)");
         // Keys changed in a session are applied on the main thread, once per frame.

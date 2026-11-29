@@ -336,8 +336,9 @@ struct SharedKeys
 SharedKeys Conflicts(const std::filesystem::path& aContexts, const std::vector<BindingEntry>& aEntries);
 
 // Short text of a key for both devices, Xbox names for controller buttons as in the game's own
-// labels: "IK_Pad_LeftShoulder" -> "LB", "IK_F3" -> "F3", a combination as "LB + A".
-std::string KeyText(const std::string& aKey);
+// labels: "IK_Pad_LeftShoulder" -> "LB", "IK_F3" -> "F3", a combination as "LB + A". aPlayStation: PlayStation
+// names for the buttons that differ ("L1 + Cross").
+std::string KeyText(const std::string& aKey, bool aPlayStation = false);
 
 // "vehicleFlightLinearBrake" -> "Vehicle Flight Linear Brake"
 std::string Humanize(const std::string& aText);

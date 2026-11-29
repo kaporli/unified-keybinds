@@ -762,6 +762,19 @@ private func ModKeybindsKeyForm(text: String) -> String {
   s = StrReplaceAll(s, "rightctrl", "rctrl");
   s = StrReplaceAll(s, "leftalt", "lalt");
   s = StrReplaceAll(s, "rightalt", "ralt");
+  // PlayStation button names as the Xbox ones, so a search keeps its entries when the controller changes.
+  s = StrReplaceAll(s, "cross", "a");
+  s = StrReplaceAll(s, "circle", "b");
+  s = StrReplaceAll(s, "square", "x");
+  s = StrReplaceAll(s, "triangle", "y");
+  s = StrReplaceAll(s, "l1", "lb");
+  s = StrReplaceAll(s, "r1", "rb");
+  s = StrReplaceAll(s, "l2", "lt");
+  s = StrReplaceAll(s, "r2", "rt");
+  s = StrReplaceAll(s, "l3", "ls");
+  s = StrReplaceAll(s, "r3", "rs");
+  s = StrReplaceAll(s, "options", "menu");
+  s = StrReplaceAll(s, "touchpad", "view");
   return s;
 }
 

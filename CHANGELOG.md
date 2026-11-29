@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1 (2026-11-29)
+
+PlayStation controller fixes.
+
+- Fix: controller combinations can be recorded on a PlayStation controller, and Find button finds its buttons (the game's own input, not XInput).
+- Fix: controller buttons in Key Bindings, the side panel and its popups show the controller in use (PlayStation symbols on a PlayStation controller), as the game's hints do.
+
 ## 2.2.0 (2026-11-28)
 
 Opt-in (Hold) and (Toggle) entries, search, and safer settings storage.

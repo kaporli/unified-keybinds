@@ -22,6 +22,14 @@ void Detach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle);
 // True when the game's functions were found and hooked.
 bool Active();
 
+// The game's raw input (every key and button event of a frame, before the actions), hooked on its own: false
+// when its function was not found.
+bool AttachRaw(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle);
+
+// Controller buttons held now (EInputKey values), on any controller the game reads. With aTriggers, a trigger
+// pressed past a light touch counts too. Empty without AttachRaw.
+std::vector<uint16_t> PadKeysDown(bool aTriggers);
+
 // What a "(Hold)" or "(Toggle)" entry's alias does to the action it stands for.
 enum class AliasKind
 {

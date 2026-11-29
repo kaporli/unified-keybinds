@@ -27,4 +27,7 @@ struct Combo
     std::string modifier;
 };
 void SetCombos(const std::vector<Combo>& aCombos);
+
+// True when the controller the game draws key icons for (the last one used) is a PlayStation controller.
+bool PlayStation();
 } // namespace KeyIcons

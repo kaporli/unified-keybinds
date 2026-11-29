@@ -1019,10 +1019,17 @@ std::string Keybinds::SectionText(const Action& aAction)
     return "Mod: " + aAction.section;
 }
 
-std::string Keybinds::KeyText(const std::string& aKey)
+std::string Keybinds::KeyText(const std::string& aKey, bool aPlayStation)
 {
     if (auto plus = aKey.find('+'); plus != std::string::npos)
-        return KeyText(aKey.substr(0, plus)) + " + " + KeyText(aKey.substr(plus + 1));
+        return KeyText(aKey.substr(0, plus), aPlayStation) + " + " + KeyText(aKey.substr(plus + 1), aPlayStation);
+    static const std::map<std::string, std::string> playStation = {
+        {"IK_Pad_A_CROSS", "Cross"}, {"IK_Pad_B_CIRCLE", "Circle"}, {"IK_Pad_X_SQUARE", "Square"},
+        {"IK_Pad_Y_TRIANGLE", "Triangle"}, {"IK_Pad_LeftShoulder", "L1"}, {"IK_Pad_RightShoulder", "R1"},
+        {"IK_Pad_LeftTrigger", "L2"}, {"IK_Pad_RightTrigger", "R2"}, {"IK_Pad_LeftThumb", "L3"},
+        {"IK_Pad_RightThumb", "R3"}, {"IK_Pad_Start", "Options"}, {"IK_Pad_Back_Select", "Touchpad"}};
+    if (auto it = playStation.find(aKey); aPlayStation && it != playStation.end())
+        return it->second;
     static const std::map<std::string, std::string> names = {
         {"IK_Pad_A_CROSS", "A"}, {"IK_Pad_B_CIRCLE", "B"}, {"IK_Pad_X_SQUARE", "X"}, {"IK_Pad_Y_TRIANGLE", "Y"},
         {"IK_Pad_DigitUp", "D-Pad Up"}, {"IK_Pad_DigitDown", "D-Pad Down"}, {"IK_Pad_DigitLeft", "D-Pad Left"},

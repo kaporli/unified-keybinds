@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -78,7 +79,22 @@ constexpr size_t kRecordCount = 0x14;
 constexpr size_t kRecordSize = 0x30;
 constexpr size_t kRecordSince = 0x10;
 
+// Takes one raw input event from a device, before the menu's key capture (an entry waiting for a key takes the
+// presses here) and before the game maps it to actions: (raw input, key, state, value, payload, flag). The key is
+// the EInputKey of the key or button, state 1 down, 2 up, 3 axis value. Every device the game reads comes through
+// here with the same key ids (an Xbox or a PlayStation controller alike).
+constexpr const char* kRawPattern = "48 8B C4 F3 0F 11 58 20 44 89 40 18 66 89 50 10 53 55 56 57 41 54 41 55 41 56 "
+                                    "41 57 48 81 EC C8 00 00 00";
+constexpr uint32_t kRawDown = 1;
+constexpr uint32_t kRawUp = 2;
+constexpr uint32_t kRawAxis = 3;
+constexpr uint16_t kLeftTrigger = 150;  // IK_Pad_LeftTrigger
+constexpr uint16_t kRightTrigger = 151; // IK_Pad_RightTrigger
+// A trigger counts as held past a light press (30 of 255).
+constexpr float kTriggerDown = 30.0f / 255.0f;
+
 using Register_t = bool (*)(void*, uint64_t, uint64_t, uint64_t, EventList*, uint8_t, uint8_t);
+using Raw_t = uint64_t (*)(void*, uint16_t, uint32_t, float, uint64_t, uint8_t);
 // The action constructor takes 7 arguments (3 on the stack); all are passed through unchanged.
 using Init_t = void* (*)(void*, uint64_t, uint64_t, uint8_t, uint8_t, uint64_t, uint64_t);
 using Deliver_t = uint64_t (*)(uint8_t*, uint8_t*, bool*);
@@ -100,6 +116,13 @@ std::mutex g_mutex;
 std::recursive_mutex g_delivery; // orders state changes and listener delivery across input workers
 
 bool g_hooksActive = false; // all three hooks attached (Attach)
+
+void* g_rawTarget = nullptr;
+Raw_t g_rawOriginal = nullptr;
+// Controller buttons down (IK_Pad_*, IK_Joy*), and the triggers' values, from the raw input. Written by the
+// game's input workers, read by the menu's key watch.
+std::array<std::atomic<bool>, 256> g_padDown{};
+std::array<std::atomic<float>, 2> g_triggers{};
 struct Rule
 {
     uint64_t hash;
@@ -1029,6 +1052,25 @@ uint64_t Deliver_Hook(uint8_t* aObject, uint8_t* aEvent, bool* aConsumed)
 #endif
     return Deliver(send, aObject, aEvent, aConsumed);
 }
+
+uint64_t Raw_Hook(void* aInput, uint16_t aKey, uint32_t aState, float aValue, uint64_t aPayload, uint8_t aFlag)
+{
+    if (IsPadKey(aKey))
+    {
+        if (aKey == kLeftTrigger || aKey == kRightTrigger)
+        {
+            if (aState == kRawAxis)
+                g_triggers[aKey - kLeftTrigger] = aValue;
+        }
+        else if (aState == kRawDown || aState == kRawUp)
+            g_padDown[aKey] = aState == kRawDown;
+#ifdef MKM_DIAG
+        if (aState != kRawAxis || aKey == kLeftTrigger || aKey == kRightTrigger)
+            Diag("raw pad key %u state %u value %.3f", aKey, aState, aValue);
+#endif
+    }
+    return g_rawOriginal(aInput, aKey, aState, aValue, aPayload, aFlag);
+}
 } // namespace
 
 bool AcceptedEvents::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
@@ -1092,6 +1134,34 @@ bool AcceptedEvents::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHan
     return true;
 }
 
+bool AcceptedEvents::AttachRaw(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
+{
+    g_rawTarget = FindPattern(kRawPattern);
+    if (!g_rawTarget || !aSdk->hooking->Attach(aHandle, g_rawTarget, reinterpret_cast<void*>(&Raw_Hook),
+                                               reinterpret_cast<void**>(&g_rawOriginal)))
+    {
+        g_rawOriginal = nullptr;
+        return false;
+    }
+    return true;
+}
+
+std::vector<uint16_t> AcceptedEvents::PadKeysDown(bool aTriggers)
+{
+    std::vector<uint16_t> out;
+    for (uint16_t key = 0; key < g_padDown.size(); ++key)
+    {
+        if (g_padDown[key])
+            out.push_back(key);
+    }
+    for (uint16_t i = 0; aTriggers && i < g_triggers.size(); ++i)
+    {
+        if (g_triggers[i] > kTriggerDown)
+            out.push_back(kLeftTrigger + i);
+    }
+    return out;
+}
+
 bool AcceptedEvents::Active()
 {
     return g_hooksActive;
@@ -1105,6 +1175,8 @@ void AcceptedEvents::Detach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHan
         aSdk->hooking->Detach(aHandle, g_initTarget);
     if (g_deliverOriginal)
         aSdk->hooking->Detach(aHandle, g_deliverTarget);
+    if (g_rawOriginal)
+        aSdk->hooking->Detach(aHandle, g_rawTarget);
 }
 
 void AcceptedEvents::SetHoldAliases(const std::vector<AliasOf>& aAliases)
