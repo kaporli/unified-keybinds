@@ -16,7 +16,7 @@ Images: keyboard left, controller right.
 
 - **One section per mod**, named from the mod's files, for example *"Mod: Let There Be Flight"*. Includes keys the mod never made rebindable.
 
-  ![Key Bindings with a section per mod](screenshots/key-bindings-mod-sections.jpg)
+  ![Key Bindings searched for Let There Be Flight: its own section](screenshots/key-bindings-mod-sections.png)
 
 - **Hard-coded game keys rebindable**: Confirm, Cancel, Drop, Disassemble, Unequip, Sell Junk, Preview Item / Add Favorite, Comparison, Track Waypoint, Cycle Objective, map filters and more, on keyboard and controller. On-screen hints follow your keys.
 
