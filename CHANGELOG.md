@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.3 (2026-12-05)
+
+- Fix: the attribute box on the Character screen showed the key of Primary Interaction for "Hold to Acquire". It shows the key that spends the point, UI Primary Interaction.
+
+## 2.2.2 (2026-12-05)
+
+- Fix: with UI Primary Interaction on another key than F, holding it did not spend an attribute point or buy a perk (since 2.2.0). A menu's hold hint no longer blocks actions that share its key in the game's own files.
+
 ## 2.2.1 (2026-11-29)
 
 PlayStation controller fixes.

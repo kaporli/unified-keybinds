@@ -2808,9 +2808,12 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> Keybinds
     };
     // mapping -> keyboard keys, each with whether the player moved it there (a rebind, not the game's own key)
     std::map<std::string, std::map<std::string, bool>> keysOf;
+    // mapping -> key as bound now -> the keys its rows have in the game's files
+    std::map<std::string, std::map<std::string, std::set<std::string>>> defaultsOf;
     for (auto mapping : mappings.child("bindings").children("mapping"))
     {
         auto& keys = keysOf[mapping.attribute("name").as_string()];
+        auto& defaults = defaultsOf[mapping.attribute("name").as_string()];
         for (auto button : mapping.children("button"))
         {
             std::string id = button.attribute("id").as_string();
@@ -2830,6 +2833,7 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> Keybinds
             if (key.empty() || key == "IK_None" || key.find("Mouse") != std::string::npos)
                 continue;
             keys[key] = keys[key] || key != id;
+            defaults[key].insert(id);
         }
     }
     for (const auto& hold : holds)
@@ -2839,10 +2843,13 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> Keybinds
             continue;
         std::vector<std::string> ownMappings(own->second.begin(), own->second.end());
         std::map<std::string, bool> keys;
+        std::map<std::string, std::set<std::string>> ownDefaults;
         for (const auto& m : ownMappings)
         {
             for (const auto& [k, moved] : keysOf[m])
                 keys[k] = keys[k] || moved;
+            for (const auto& [k, ids] : defaultsOf[m])
+                ownDefaults[k].insert(ids.begin(), ids.end());
         }
         if (keys.empty())
             continue;
@@ -2856,6 +2863,12 @@ std::map<std::string, std::vector<std::pair<std::string, std::string>>> Keybinds
                 auto other = keys.find(key);
                 // The game's default shared keys keep their vanilla behavior.
                 if (other == keys.end() || !(moved || other->second) || !ActTogether(aContexts, ownMappings, {mapping}))
+                    continue;
+                // Also when the player moved them together (upgrade_perk and upgrade_attribute follow one
+                // option): two rows on one key in the game's files stay shared.
+                const auto& theirs = defaultsOf[mapping][key];
+                const auto& ours = ownDefaults[key];
+                if (std::any_of(theirs.begin(), theirs.end(), [&](const auto& id) { return ours.contains(id); }))
                     continue;
                 for (const auto& action : FedActions(aContexts, {mapping}))
                 {

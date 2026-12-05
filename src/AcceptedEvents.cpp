@@ -294,6 +294,7 @@ std::vector<std::pair<uint64_t, uint16_t>> g_hintBlocked; // action and key givi
 // Diagnostic builds: every step below goes to ModKeybindsMenu-diag-<time>.log next to the plugin, flushed per
 // line, so the last line before a crash shows what was being done.
 FILE* g_diag = nullptr;
+std::vector<std::pair<uint64_t, std::string>> g_watch; // actions whose every event is logged
 
 void Diag(const char* aFormat, ...)
 {
@@ -330,6 +331,20 @@ void OpenDiag()
              t.wMinute, t.wSecond);
     // Shared, so it can be read while the game runs.
     g_diag = _wfsopen((file + name).c_str(), L"w", _SH_DENYNO);
+    // Actions named in ModKeybindsMenu-watch.txt (one per line) get every event logged, rule or not.
+    if (FILE* watch = _wfsopen((file + L"ModKeybindsMenu-watch.txt").c_str(), L"r", _SH_DENYNO))
+    {
+        char line[256];
+        while (fgets(line, sizeof(line), watch))
+        {
+            std::string action(line);
+            while (!action.empty() && action.back() <= ' ')
+                action.pop_back();
+            if (!action.empty())
+                g_watch.emplace_back(RED4ext::CName(action.c_str()).hash, action);
+        }
+        fclose(watch);
+    }
 }
 #else
 #define Diag(...) ((void)0)
@@ -1048,6 +1063,13 @@ uint64_t Deliver_Hook(uint8_t* aObject, uint8_t* aEvent, bool* aConsumed)
                  word >= kFirstGroup ? (word - kFirstGroup < g_groupPad.size() && g_groupPad[word - kFirstGroup] ? "group pad" : "group")
                                      : IsPadKey(word) ? "pad" : "key",
                  send == Send::Drop ? "drop" : send == Send::Widened ? "pass" : "game");
+        for (const auto& [hash, action] : g_watch)
+        {
+            if (hash == name)
+                Diag("watch %s object %p type %u value %.3f word %u consumed %d: %s", action.c_str(), aObject, type,
+                     *reinterpret_cast<float*>(aEvent + kEventValue), word, *aConsumed ? 1 : 0,
+                     send == Send::Drop ? "drop" : send == Send::Widened ? "pass" : "game");
+        }
     }
 #endif
     return Deliver(send, aObject, aEvent, aConsumed);
@@ -1069,6 +1091,10 @@ uint64_t Raw_Hook(void* aInput, uint16_t aKey, uint32_t aState, float aValue, ui
             Diag("raw pad key %u state %u value %.3f", aKey, aState, aValue);
 #endif
     }
+#ifdef MKM_DIAG
+    else if (!g_watch.empty() && (aState == kRawDown || aState == kRawUp) && aKey < 136)
+        Diag("raw key %u state %u", aKey, aState);
+#endif
     return g_rawOriginal(aInput, aKey, aState, aValue, aPayload, aFlag);
 }
 } // namespace
