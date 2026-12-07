@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(ModKeybindsMenu VERSION 2.2.3 LANGUAGES CXX)
+project(ModKeybindsMenu VERSION 2.2.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,8 @@ add_library(ModKeybindsMenu SHARED
   src/UserSettings.hpp
   src/InputOverrides.cpp
   src/InputOverrides.hpp
+  src/ModSettingsKeys.cpp
+  src/ModSettingsKeys.hpp
   src/NativeSettings.cpp
   src/NativeSettings.hpp
   src/AcceptedEvents.cpp

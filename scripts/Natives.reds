@@ -98,3 +98,9 @@ public static native func ModKeybindsMenu_TakesCombo(name: CName) -> Bool
 // True when the key fits the entry: a key of its device, a trigger for a trigger entry and a button for a
 // button entry. A game entry the plugin doesn't list takes keyboard and mouse keys.
 public static native func ModKeybindsMenu_Fits(name: CName, key: CName) -> Bool
+
+// Stores the Mod Settings key options found (mod, section, category, var, label, key, default, one list each); those no listed action carries get entries from the next launch
+public static native func ModKeybindsMenu_SetModSettingsKeys(mods: array<String>, sections: array<String>, categories: array<String>, vars: array<String>, labels: array<String>, keys: array<String>, defaults: array<String>) -> Void
+
+// Mod, category and var of a Mod Settings key option's entry, else empty
+public static native func ModKeybindsMenu_ModSettingsVar(name: CName) -> array<String>

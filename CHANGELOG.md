@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.4 (2026-12-07)
+
+- Fix: Open Journal on the map and the fast travel screen stayed on J. It follows the Journal key, hint included.
+- Mod Settings key options that a mod reads itself, without an input file (for example Ping's hotkey), are listed under the mod from the second launch. Single keys, synced both ways.
+
 ## 2.2.3 (2026-12-05)
 
 - Fix: the attribute box on the Character screen showed the key of Primary Interaction for "Hold to Acquire". It shows the key that spends the point, UI Primary Interaction.

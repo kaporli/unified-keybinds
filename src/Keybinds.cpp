@@ -228,9 +228,31 @@ const std::vector<std::pair<const char*, std::pair<const char*, const char*>>>& 
     return keys;
 }
 
+// Hard-coded keys that do what one of the game's own options does elsewhere: option -> (mapping, keyboard key).
+// The game's option names other mappings, so these are named even though the name is present.
+const std::vector<std::pair<const char*, std::pair<const char*, const char*>>>& FollowerKeys()
+{
+    static const std::vector<std::pair<const char*, std::pair<const char*, const char*>>> keys = {
+        // Open Journal on a map pin (map and fast travel tooltip).
+        {"journal", {"world_map_menu_open_quest_static", "IK_J"}}};
+    return keys;
+}
+
 // Gives the keys the names above, unless the mappings already carry the name (the game's own, or NMHK's).
 void AddHardCodedNames(pugi::xml_document& aDoc)
 {
+    for (const auto& [name, where] : FollowerKeys())
+    {
+        auto mapping = aDoc.child("bindings").find_child_by_attribute("mapping", "name", where.first);
+        for (auto button : mapping.children("button"))
+        {
+            if (std::string(button.attribute("id").as_string()) == where.second && !button.attribute("overridableUI"))
+            {
+                button.append_attribute("overridableUI") = name;
+                break;
+            }
+        }
+    }
     std::set<std::string> present;
     std::map<std::string, pugi::xml_node> byName;
     for (auto mapping : aDoc.child("bindings").children("mapping"))

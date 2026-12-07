@@ -21,6 +21,7 @@
 #include "InputKeyNames.hpp"
 #include "InputOverrides.hpp"
 #include "Keybinds.hpp"
+#include "ModSettingsKeys.hpp"
 #include "NativeSettings.hpp"
 #include "Rcf.hpp"
 #include "UserSettings.hpp"
@@ -227,6 +228,11 @@ bool Generate(const fs::path& aBase)
             }
             Rcf::Apply(g_root, actions, Log);
             for (auto& a : NativeSettings::Read(g_root))
+            {
+                if (std::none_of(actions.begin(), actions.end(), [&](const auto& b) { return b.name == a.name; }))
+                    actions.push_back(std::move(a));
+            }
+            for (auto& a : ModSettingsKeys::Read(g_root))
             {
                 if (std::none_of(actions.begin(), actions.end(), [&](const auto& b) { return b.name == a.name; }))
                     actions.push_back(std::move(a));
@@ -1476,6 +1482,52 @@ void Native_SetNativeSettings(RED4ext::IScriptable*, RED4ext::CStackFrame* aFram
         Log("Could not store the Native Settings UI key bindings");
 }
 
+// Mod Settings key options the scripts found: mod, section, category, var, label, key, default. Those an action carries
+// already sync by name; the rest are stored for the next launch, when they get their menu entries.
+void Native_SetModSettingsKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+{
+    std::array<RED4ext::DynArray<RED4ext::CString>, 7> lists;
+    for (auto& list : lists)
+        RED4ext::GetParameter(aFrame, &list);
+    aFrame->code++;
+
+    std::vector<ModSettingsKeys::Entry> entries;
+    for (uint32_t i = 0; i < lists[0].size(); ++i)
+    {
+        bool complete = true;
+        for (const auto& list : lists)
+            complete = complete && i < list.size();
+        if (complete)
+            entries.push_back({lists[0][i].c_str(), lists[1][i].c_str(), lists[2][i].c_str(), lists[3][i].c_str(),
+                               lists[4][i].c_str(), lists[5][i].c_str(), lists[6][i].c_str()});
+    }
+    EnsureCollected();
+    std::vector<std::string> taken;
+    {
+        std::lock_guard lock(g_mutex);
+        for (const auto& a : g_actions)
+        {
+            if (a.name.rfind(ModSettingsKeys::kNamePrefix, 0) != 0)
+                taken.push_back(a.name);
+        }
+    }
+    if (!ModSettingsKeys::Write(g_root, entries, taken))
+        Log("Could not store the Mod Settings key options");
+}
+
+// Mod, category and var of a Mod Settings key option's entry, else empty.
+void Native_ModSettingsVar(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
+                           int64_t)
+{
+    RED4ext::CName name;
+    RED4ext::GetParameter(aFrame, &name);
+    aFrame->code++;
+    if (!aOut || name.IsNone())
+        return;
+    for (const auto& part : ModSettingsKeys::Find(g_root, name.ToString()))
+        aOut->PushBack(RED4ext::CString(part.c_str()));
+}
+
 // While an entry waits for a key: two keys pressed together. The menu binds a key only once every
 // key is released, too late to ask then. One watch for keyboard and mouse and for the controller.
 struct KeyWatch
@@ -1908,6 +1960,8 @@ void PostRegisterTypes()
     Register("ModKeybindsMenu_ReleaseToggles", &Native_ReleaseToggles, nullptr);
     Register("ModKeybindsMenu_ResumeToggles", &Native_ResumeToggles, nullptr);
     Register("ModKeybindsMenu_SetNativeSettings", &Native_SetNativeSettings, nullptr, {{"array:String", "names"}, {"array:String", "sections"}, {"array:String", "labels"}, {"array:String", "keys"}, {"array:String", "defaults"}});
+    Register("ModKeybindsMenu_SetModSettingsKeys", &Native_SetModSettingsKeys, nullptr, {{"array:String", "mods"}, {"array:String", "sections"}, {"array:String", "categories"}, {"array:String", "vars"}, {"array:String", "labels"}, {"array:String", "keys"}, {"array:String", "defaults"}});
+    Register("ModKeybindsMenu_ModSettingsVar", &Native_ModSettingsVar, "array:String", {{"CName", "name"}});
 #ifdef MKM_TEST
     Register("ModKeybindsMenu_TestMapping", &Native_TestMapping, "array:String", {{"String", "mapping"}});
     Register("ModKeybindsMenu_TestHash", &Native_TestHash, "Int32", {{"String", "name"}});
@@ -2050,7 +2104,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"Mod Keybinds Menu";
     aInfo->author = L"Elias";
-    aInfo->version = RED4EXT_V1_SEMVER(2, 2, 3);
+    aInfo->version = RED4EXT_V1_SEMVER(2, 2, 4);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }

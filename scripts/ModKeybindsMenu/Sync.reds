@@ -16,7 +16,57 @@ public abstract class ModKeybindsModSettings {
     ModSettings.UnregisterListenerToModifications(listener);
   }
 
+  // Every key option, for the entries of options no input mapping carries (listed from the next launch).
+  public static func Report() -> Void {
+    let mods: array<String>;
+    let sections: array<String>;
+    let categories: array<String>;
+    let vars: array<String>;
+    let labels: array<String>;
+    let keys: array<String>;
+    let defaults: array<String>;
+    for mod in ModSettings.GetMods() {
+      let section = GetLocalizedTextByKey(mod);
+      if StrLen(section) == 0 {
+        section = NameToString(mod);
+      }
+      let cats = ModSettings.GetCategories(mod);
+      if !ArrayContains(cats, n"None") {
+        ArrayPush(cats, n"None");
+      }
+      for category in cats {
+        for v in ModSettings.GetVars(mod, category) {
+          let kb = v as ModConfigVarKeyBinding;
+          if IsDefined(kb) {
+            let label = GetLocalizedTextByKey(kb.GetDisplayName());
+            if StrLen(label) == 0 {
+              label = NameToString(kb.GetDisplayName());
+            }
+            ArrayPush(mods, NameToString(mod));
+            ArrayPush(sections, section);
+            ArrayPush(categories, NameToString(category));
+            ArrayPush(vars, NameToString(kb.GetName()));
+            ArrayPush(labels, label);
+            ArrayPush(keys, NameToString(kb.GetValueName()));
+            ArrayPush(defaults, NameToString(kb.GetDefaultValueName()));
+          }
+        }
+      }
+    }
+    ModKeybindsMenu_SetModSettingsKeys(mods, sections, categories, vars, labels, keys, defaults);
+  }
+
   private static func Option(name: CName) -> ref<ModConfigVarKeyBinding> {
+    // An entry for an option no input mapping carries: found by its mod, category and name.
+    let at = ModKeybindsMenu_ModSettingsVar(name);
+    if ArraySize(at) == 3 {
+      for v in ModSettings.GetVars(StringToName(at[0]), StringToName(at[1])) {
+        if Equals(NameToString(v.GetName()), at[2]) {
+          return v as ModConfigVarKeyBinding;
+        }
+      }
+      return null;
+    }
     for mod in ModSettings.GetMods() {
       // GetCategories leaves out options without a category
       let categories = ModSettings.GetCategories(mod);
@@ -62,6 +112,8 @@ public abstract class ModKeybindsModSettings {
 
   public static func Unregister(listener: ref<IScriptable>) -> Void {}
 
+  public static func Report() -> Void {}
+
   public static func Key(name: CName, out key: CName) -> Bool {
     return false;
   }
@@ -85,6 +137,7 @@ public class ModKeybindsSystem extends ScriptableSystem {
     }
     this.CopyModSettingsToMenu();
     ModKeybindsModSettings.Register(this);
+    ModKeybindsModSettings.Report();
   }
 
   private func OnDetach() -> Void {
