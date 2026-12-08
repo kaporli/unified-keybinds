@@ -234,7 +234,11 @@ const std::vector<std::pair<const char*, std::pair<const char*, const char*>>>& 
 {
     static const std::vector<std::pair<const char*, std::pair<const char*, const char*>>> keys = {
         // Open Journal on a map pin (map and fast travel tooltip).
-        {"journal", {"world_map_menu_open_quest_static", "IK_J"}}};
+        {"journal", {"world_map_menu_open_quest_static", "IK_J"}},
+        // Open Journal in the phone's message popup.
+        {"journal", {"phone_open_journal", "IK_J"}},
+        // Open Map in the journal (and its map link actions on the map).
+        {"map", {"open_map_link", "IK_M"}}};
     return keys;
 }
 

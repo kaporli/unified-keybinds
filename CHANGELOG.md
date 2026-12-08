@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.5 (2026-12-08)
+
+- Fix: Open Journal in the phone's message popup stayed on J. It follows the Journal key, hint included.
+- Fix: Open Map in the journal stayed on M. It follows the Map key, hint included.
+
 ## 2.2.4 (2026-12-07)
 
 - Fix: Open Journal on the map and the fast travel screen stayed on J. It follows the Journal key, hint included.
