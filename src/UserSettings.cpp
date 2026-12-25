@@ -74,11 +74,21 @@ fs::path RecoveryPath()
     return path;
 }
 
+// All store access is serialized by g_storeMutex. Keep the last complete
+// snapshot when a virtualized file temporarily disappears during a rename.
+fs::path g_lastStorePath;
+json g_lastStore;
+
 json ReadStore(const fs::path& aStore)
 {
+    if (g_lastStorePath != aStore)
+    {
+        g_lastStorePath = aStore;
+        g_lastStore = json::object();
+    }
     auto recovered = json::parse(Read(RecoveryPath()), nullptr, false);
     if (recovered.is_object())
-        return recovered;
+        return g_lastStore = recovered;
     auto text = Read(aStore);
     auto data = json::parse(text, nullptr, false);
     if (!data.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos)
@@ -89,7 +99,7 @@ json ReadStore(const fs::path& aStore)
         data = json::parse(text, nullptr, false);
     }
     if (data.is_object())
-        return data;
+        return g_lastStore = data;
     if (text.find_first_not_of(" \t\r\n") != std::string::npos)
     {
         std::error_code ec;
@@ -97,7 +107,7 @@ json ReadStore(const fs::path& aStore)
         bad += ".bad";
         fs::copy_file(aStore, bad, fs::copy_options::overwrite_existing, ec);
     }
-    return json::object();
+    return g_lastStore;
 }
 
 // Writes the store, keeping the version before it as keys.json.bak (only a version that can be
@@ -120,6 +130,8 @@ bool WriteStore(const fs::path& aStore, const json& aData)
     }
     if (!UserSettings::WriteFile(aStore, data))
         return false;
+    g_lastStorePath = aStore;
+    g_lastStore = aData;
     if (recovering)
         UserSettings::Archive(recovery);
     return true;

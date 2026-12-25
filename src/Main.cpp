@@ -918,7 +918,7 @@ void ReturnStrings(RED4ext::DynArray<RED4ext::CString>* aOut, bool aKeys)
 
 // Names of the controller entries.
 void Native_PadNames(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                     int64_t)
+                     const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     if (!aOut)
@@ -935,7 +935,7 @@ void Native_PadNames(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ex
 // Entries whose key may be shared with another action, since they then start on a long press: the
 // keyboard and controller entries of the game's (Hold) bindings.
 void Native_HoldShareNames(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                           int64_t)
+                           const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     if (!aOut)
@@ -952,7 +952,7 @@ void Native_HoldShareNames(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
 // For each entry (names, keys, settings groups, at its default key), the names of the other entries
 // on the same key that react at the same time, comma separated. See Keybinds::Conflicts.
 void Native_Conflicts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                      int64_t)
+                      const RED4ext::rtti::IType*)
 {
     RED4ext::DynArray<RED4ext::CName> names;
     RED4ext::DynArray<RED4ext::CName> keys;
@@ -1039,7 +1039,7 @@ void Native_Conflicts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
 
 // True when the conflicts (aText, as the popup lists them) are not empty and differ from the last
 // ones shown, so the popup comes once per change.
-void Native_ConflictNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+void Native_ConflictNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString text;
     RED4ext::GetParameter(aFrame, &text);
@@ -1059,7 +1059,7 @@ void Native_ConflictNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, 
 // Hold-only actions in use, for the prompt check: "action|keyboard|controller|keyboardShared|controllerShared":
 // whether it waits for the hold on each device (1/0), and the actions on its shared key per device (comma list).
 void Native_HoldRules(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                      int64_t)
+                      const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     if (!aOut)
@@ -1104,7 +1104,7 @@ void Native_HoldRules(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
 }
 
 // Changes each time UpdateHoldOnly runs: the scripts read the rules again.
-void Native_HoldRulesVersion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+void Native_HoldRulesVersion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     if (aOut)
@@ -1112,7 +1112,7 @@ void Native_HoldRulesVersion(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame
 }
 
 // Hold-only actions giving way to an on-screen prompt on their key, see AcceptedEvents::SetBlocked.
-void Native_SetHoldBlocked(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetHoldBlocked(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     RED4ext::DynArray<RED4ext::CName> actions;
     RED4ext::GetParameter(aFrame, &actions);
@@ -1173,7 +1173,7 @@ void UpdateHintPartners()
 
 // A menu's hint for an action appeared (aDelta 1) or went (-1). A hint that went counts only when it appeared
 // in the current generation (a session end cleared the earlier ones). Returns the current generation.
-void Native_HoldHint(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+void Native_HoldHint(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CName action;
     int32_t delta = 0;
@@ -1198,7 +1198,7 @@ void Native_HoldHint(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_
 }
 
 // True when a control scheme's controller keys (aScheme: Legacy, Agile, Alternative) differ from its defaults.
-void Native_SchemeEdited(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+void Native_SchemeEdited(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString scheme;
     RED4ext::GetParameter(aFrame, &scheme);
@@ -1208,7 +1208,7 @@ void Native_SchemeEdited(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bo
 }
 
 // Controller scheme the controller entries were made for.
-void Native_PadScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CName* aOut, int64_t)
+void Native_PadScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CName* aOut, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     std::lock_guard lock(g_mutex);
@@ -1219,7 +1219,7 @@ void Native_PadScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
 // The control scheme changed (aScheme: Legacy, Agile, Alternative): the controller entries that follow
 // it take its default buttons, and the game's controller keys are kept for it from now on (the scripts
 // then load its keys into the menu). False when the scheme is the one in use.
-void Native_SetScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+void Native_SetScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString scheme;
     RED4ext::GetParameter(aFrame, &scheme);
@@ -1253,7 +1253,7 @@ void Native_SetScheme(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool*
 
 // For each action, the RCF mod that keeps its key, else empty.
 void Native_RcfMods(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                    int64_t)
+                    const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     if (!aOut)
@@ -1265,42 +1265,42 @@ void Native_RcfMods(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext
 }
 
 void Native_Names(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                  int64_t)
+                  const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnNames(aOut, NameList::Names);
 }
 
 void Native_Defaults(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                     int64_t)
+                     const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnNames(aOut, NameList::Defaults);
 }
 
 void Native_Groups(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                   int64_t)
+                   const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnNames(aOut, NameList::Groups);
 }
 
 void Native_Saved(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                  int64_t)
+                  const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnNames(aOut, NameList::Saved);
 }
 
 void Native_LabelKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                      int64_t)
+                      const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnStrings(aOut, true);
 }
 
 void Native_LabelTexts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame,
-                       RED4ext::DynArray<RED4ext::CString>* aOut, int64_t)
+                       RED4ext::DynArray<RED4ext::CString>* aOut, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     ReturnStrings(aOut, false);
@@ -1308,7 +1308,7 @@ void Native_LabelTexts(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame,
 
 // The keys the menu holds now, for the overrides. Called by the scripts when a session starts
 // and when a key changes.
-void Native_SetKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     RED4ext::DynArray<RED4ext::CName> names;
     RED4ext::DynArray<RED4ext::CName> keys;
@@ -1363,7 +1363,7 @@ void Native_SetKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, 
 // Keys of a key combination: one a mod binds an action to (its buttonGroup id), or one picked in the
 // menu ("modifier+key"). Empty for anything else.
 void Native_ComboKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                      int64_t)
+                      const RED4ext::rtti::IType*)
 {
     RED4ext::CName value;
     RED4ext::GetParameter(aFrame, &value);
@@ -1394,7 +1394,7 @@ void Native_ComboKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4e
 }
 
 // The device in use changed (true: a controller), see AcceptedEvents::SetDevice.
-void Native_SetDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     bool pad = false;
     RED4ext::GetParameter(aFrame, &pad);
@@ -1405,21 +1405,21 @@ void Native_SetDevice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*
 }
 
 // A state the game's own toggles end on: what the "(Toggle)" entries latched is let go.
-void Native_ReleaseToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_ReleaseToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     AcceptedEvents::ReleaseToggles();
 }
 
 // A menu closed: the "(Toggle)" entries' latches the menu let go are pressed again.
-void Native_ResumeToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_ResumeToggles(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     AcceptedEvents::ResumeToggles();
 }
 
 // False while a session starts or ends, see InputOverrides::SetStable.
-void Native_SetStable(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetStable(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     bool stable = true;
     RED4ext::GetParameter(aFrame, &stable);
@@ -1461,7 +1461,7 @@ void SetStoredKeys()
 
 // Key bindings the Lua companion found in Native Settings UI: name, section, label, key, default.
 // Stored for the next launch, when they get their menu entries.
-void Native_SetNativeSettings(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetNativeSettings(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     std::array<RED4ext::DynArray<RED4ext::CString>, 5> lists;
     for (auto& list : lists)
@@ -1484,7 +1484,7 @@ void Native_SetNativeSettings(RED4ext::IScriptable*, RED4ext::CStackFrame* aFram
 
 // Mod Settings key options the scripts found: mod, section, category, var, label, key, default. Those an action carries
 // already sync by name; the rest are stored for the next launch, when they get their menu entries.
-void Native_SetModSettingsKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_SetModSettingsKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     std::array<RED4ext::DynArray<RED4ext::CString>, 7> lists;
     for (auto& list : lists)
@@ -1517,7 +1517,7 @@ void Native_SetModSettingsKeys(RED4ext::IScriptable*, RED4ext::CStackFrame* aFra
 
 // Mod, category and var of a Mod Settings key option's entry, else empty.
 void Native_ModSettingsVar(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                           int64_t)
+                           const RED4ext::rtti::IType*)
 {
     RED4ext::CName name;
     RED4ext::GetParameter(aFrame, &name);
@@ -1658,7 +1658,7 @@ void StartWatch(bool aPad)
     });
 }
 
-void Native_Watch(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, int64_t)
+void Native_Watch(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, const RED4ext::rtti::IType*)
 {
     bool pad = false;
     RED4ext::GetParameter(aFrame, &pad);
@@ -1668,7 +1668,7 @@ void Native_Watch(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, void*, in
 
 // The combination pressed while the entry waited ("held+pressed"), or empty; ends the watch.
 // A String: a CName made here would not be in the name pool, so the scripts make it (StringToName).
-void Native_Combo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+void Native_Combo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, const RED4ext::rtti::IType*)
 {
     aFrame->code++;
     StopWatch();
@@ -1678,7 +1678,7 @@ void Native_Combo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::
 }
 
 // The keys down right now, joined with "+", or empty (the Find popup draws them while they are held).
-void Native_KeysDown(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+void Native_KeysDown(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, const RED4ext::rtti::IType*)
 {
     bool pad = false;
     RED4ext::GetParameter(aFrame, &pad);
@@ -1691,7 +1691,7 @@ void Native_KeysDown(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ex
 }
 
 // True when the entry takes a key combination, see Keybinds::TakesCombo.
-void Native_TakesCombo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+void Native_TakesCombo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CName name;
     RED4ext::GetParameter(aFrame, &name);
@@ -1706,7 +1706,7 @@ void Native_TakesCombo(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool
 
 // True when the key fits the entry, see Keybinds::Fits. An entry that isn't the plugin's (a game entry
 // of the keyboard) takes keyboard and mouse keys.
-void Native_Fits(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, int64_t)
+void Native_Fits(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CName name;
     RED4ext::CName key;
@@ -1722,7 +1722,7 @@ void Native_Fits(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, bool* aOut
 }
 
 // Short text of a key, see Keybinds::KeyText.
-void Native_KeyText(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, int64_t)
+void Native_KeyText(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::CString* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CName key;
     RED4ext::GetParameter(aFrame, &key);
@@ -1739,7 +1739,7 @@ bool IsCombo(const Keybinds::Action& aAction, const std::string& aKey)
 // The entries whose change only applies after a restart: a key combination that differs from startup,
 // an entry whose binding the game dropped. Empty when there are none or the player was already told about exactly these.
 void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
-                          int64_t)
+                          const RED4ext::rtti::IType*)
 {
     RED4ext::DynArray<RED4ext::CName> names;
     RED4ext::DynArray<RED4ext::CName> keys;
@@ -1783,7 +1783,7 @@ void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, R
 #ifdef MKM_TEST
 // Test builds: live buttons of a mapping, see InputOverrides::LiveButtons.
 void Native_TestMapping(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CString>* aOut,
-                        int64_t)
+                        const RED4ext::rtti::IType*)
 {
     RED4ext::CString name;
     RED4ext::GetParameter(aFrame, &name);
@@ -1811,7 +1811,7 @@ bool CopyGuarded(uint8_t* aTo, const uint8_t* aFrom, size_t aSize)
 // around it, written to red4ext/logs/mkm-scan-<name>.txt. Returns the hit count.
 // Test builds: every place a byte pattern (hex, "75004700") is in the game's private memory, with the
 // bytes around it, written to red4ext/logs/mkm-bytes-<pattern>.txt. Returns the number of hits.
-void Native_TestBytes(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+void Native_TestBytes(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString text;
     RED4ext::GetParameter(aFrame, &text);
@@ -1856,7 +1856,7 @@ void Native_TestBytes(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32
         *aOut = hits;
 }
 
-void Native_TestScan(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+void Native_TestScan(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString name;
     RED4ext::GetParameter(aFrame, &name);
@@ -1902,7 +1902,7 @@ void Native_TestScan(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_
         *aOut = hits;
 }
 
-void Native_TestHash(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, int64_t)
+void Native_TestHash(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, int32_t* aOut, const RED4ext::rtti::IType*)
 {
     RED4ext::CString name;
     RED4ext::GetParameter(aFrame, &name);
@@ -1985,6 +1985,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
         g_generated = g_root / "r6" / "cache" / "modkeybinds" / "options.json";
         g_store = g_root / "r6" / "cache" / "modkeybinds" / "keys.json";
 
+        Log("Saved key overrides at startup: " + std::to_string(UserSettings::SavedKeys(g_store).size()));
         g_settings = UserSettings::Path();
         g_settingsRead = g_root / "r6" / "cache" / "modkeybinds" / "UserSettings.read.json";
         g_settingsWrite = g_root / "r6" / "cache" / "modkeybinds" / "UserSettings.write.json";
@@ -2104,7 +2105,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"Mod Keybinds Menu";
     aInfo->author = L"Elias";
-    aInfo->version = RED4EXT_V1_SEMVER(2, 2, 5);
+    aInfo->version = RED4EXT_V1_SEMVER(MKM_VERSION_MAJOR, MKM_VERSION_MINOR, MKM_VERSION_PATCH);
     aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }

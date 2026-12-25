@@ -25,23 +25,21 @@
 
 namespace
 {
-// Game 2.5, found by its code. ink::InputKeyIconManager::GetInputKeyName(const InputKeyData&) returns
-// red::String; keys 1 to 0x156 branch to the table lookup (the jbe at the end of the pattern).
-constexpr uint8_t kNamePattern[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24,
-                                    0x18, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x8B, 0x08, 0x4D, 0x8B, 0xF0, 0x48,
-                                    0x8B, 0xFA, 0x48, 0x8B, 0xF1, 0x41, 0x8D, 0x41, 0xFF, 0x3D, 0x55, 0x01, 0x00, 0x00,
-                                    0x0F, 0x86};
-// The lookup it branches to, 0x29 bytes in: the table's fields at 0xA8 to 0xC4 of the manager.
-constexpr uint8_t kLookupPattern[] = {0x39, 0x9E, 0xB0, 0x00, 0x00, 0x00, 0x74, 0x4D, 0x33, 0xD2, 0x41, 0x8B, 0xC1,
-                                      0xF7, 0xB6, 0xB4, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x86, 0xA8, 0x00, 0x00, 0x00,
-                                      0x41, 0x83, 0xCB, 0xFF, 0x8B, 0x14, 0x90, 0x41, 0x3B, 0xD3, 0x74, 0x2F, 0x44,
-                                      0x8B, 0x86, 0xC4, 0x00, 0x00, 0x00, 0x4C, 0x8B, 0x96, 0xB8, 0x00, 0x00, 0x00};
-constexpr size_t kLookupOffset = 0x29;
-// ink::InkSystem::GetUIActionToInputKeyData(CName action) -> InputKeyData: the key a hint shows for an
-// action on the device in use. Reads the input system at 0x300 of the ink system.
-constexpr uint8_t kActionKeyPattern[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48,
-                                         0x83, 0xEC, 0x20, 0x4C, 0x8B, 0x91, 0x00, 0x03, 0x00, 0x00, 0x49, 0x8B,
-                                         0xD8, 0x48, 0x8B, 0xFA, 0x48, 0x8B, 0xF1, 0x4D, 0x85, 0xD2, 0x74, 0x51};
+// 2.51 GetInputKeyName and the key table lookup in its in-range branch.
+constexpr uint8_t kNamePattern[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89,
+                                    0x7C, 0x24, 0x18, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x8B, 0x08,
+                                    0x33, 0xFF, 0x4D, 0x8B, 0xF0, 0x48, 0x8B, 0xDA, 0x48, 0x8B, 0xF1, 0x41,
+                                    0x8D, 0x41, 0xFF, 0x3D, 0x55, 0x01, 0x00, 0x00};
+constexpr uint8_t kLookupPattern[] = {0x39, 0xBE, 0xB0, 0x00, 0x00, 0x00, 0x74, 0x4D, 0x33, 0xD2, 0x41, 0x8B,
+                                      0xC1, 0xF7, 0xB6, 0xB4, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x86, 0xA8, 0x00,
+                                      0x00, 0x00, 0x8B, 0x14, 0x90, 0x83, 0xFA, 0xFF, 0x74, 0x33, 0x8B, 0x8E,
+                                      0xC4, 0x00, 0x00, 0x00, 0x4C, 0x8B, 0x86, 0xB8, 0x00, 0x00, 0x00, 0x66};
+constexpr size_t kLookupOffset = 0x7B;
+// UpdateVisuals now queries the input system directly through virtual slot 0x150.
+constexpr uint8_t kActionKeyPattern[] = {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48,
+                                         0x83, 0xEC, 0x20, 0x41, 0x8B, 0xF0, 0x48, 0x8B, 0xFA, 0x48, 0x8B, 0xE9,
+                                         0x45, 0x85, 0xC0, 0x75, 0x12, 0x33, 0xC0, 0x48, 0x8B, 0x6C, 0x24, 0x38,
+                                         0x48, 0x8B, 0x74, 0x24, 0x40, 0x48, 0x83, 0xC4, 0x20, 0x5F, 0xC3};
 // The ink system's key icon manager, and in it the device the hints are drawn for (EInputDevice).
 constexpr size_t kIconManager = 0x210;
 constexpr size_t kIconDevice = 0x1F8;
@@ -60,22 +58,23 @@ struct InputKeyData
 };
 
 using GetName_t = void* (*)(void*, void*, const InputKeyData*);
-using ActionKey_t = InputKeyData* (*)(void*, InputKeyData*, uint64_t);
+using ActionKey_t = uint32_t (*)(void*, uint64_t, uint32_t);
+void* g_visualsKeyReturn = nullptr;
 
 void* g_target = nullptr;
 GetName_t g_original = nullptr;
 void* g_actionKeyTarget = nullptr;
 ActionKey_t g_actionKeyOriginal = nullptr;
 
-// ink::InputDisplayController::UpdateVisuals(): draws a hint's key. It asks for the action's key 0x87
-// bytes in (GetUIActionToInputKeyData) and for its icon 0xD8 bytes in
+// ink::InputDisplayController::UpdateVisuals(): draws a hint's key. It asks for the action's key 0xF8
+// bytes in and for its icon 0x180 bytes in
 // (InputKeyIconManager::GetInputKeyIconTextureData).
-constexpr uint8_t kVisualsPattern[] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41,
-                                       0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xC0, 0x48, 0x81, 0xEC, 0x40, 0x01,
-                                       0x00, 0x00, 0x45, 0x33, 0xED, 0x48, 0x8B, 0xF1, 0x44, 0x89, 0xAD, 0x80, 0x00,
-                                       0x00, 0x00, 0x44, 0x38, 0xA9, 0x49, 0x01, 0x00, 0x00};
-constexpr size_t kVisualsActionKeyCall = 0x87;
-constexpr size_t kVisualsIconCall = 0xD8;
+constexpr uint8_t kVisualsPattern[] = {0x40, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0xAC, 0x24, 0x30, 0xFF,
+                                       0xFF, 0xFF, 0x48, 0x81, 0xEC, 0xD0, 0x01, 0x00, 0x00, 0x45, 0x33, 0xFF,
+                                       0x4C, 0x8B, 0xF1, 0x44, 0x89, 0xBD, 0xF0, 0x00, 0x00, 0x00, 0x44, 0x38,
+                                       0xB9, 0x49, 0x01, 0x00, 0x00, 0x0F, 0x84, 0xE2, 0x06, 0x00, 0x00};
+constexpr size_t kVisualsActionKeyCall = 0xF8;
+constexpr size_t kVisualsIconCall = 0x180;
 
 // ink::InputIconTextureData: the icon of a key, its atlas and part.
 struct IconTexture
@@ -94,10 +93,11 @@ using Visuals_t = void (*)(void*);
 // data, its hold indication the byte at 0x51. A key's icon gets the action's name (and is then drawn from the
 // action in UpdateVisuals) only when the hold indication is not 1 and the key is a hold key or the indication
 // is 2.
-constexpr uint8_t kHintDataPattern[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74,
-                                        0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83,
-                                        0xEC, 0x50, 0x49, 0x8B, 0x00, 0x4D, 0x8B, 0xF0, 0x4C, 0x8B, 0xCA, 0x48, 0x8B,
-                                        0xF9, 0x40, 0xB6, 0x01, 0x48, 0x39, 0x81, 0xC8, 0x00, 0x00, 0x00};
+constexpr uint8_t kHintDataPattern[] = {0x44, 0x89, 0x44, 0x24, 0x18, 0x53, 0x55, 0x56, 0x57, 0x41, 0x56, 0x41,
+                                        0x57, 0x48, 0x83, 0xEC, 0x78, 0x48, 0x8B, 0x1A, 0x48, 0x8B, 0xF1, 0x4D,
+                                        0x8B, 0xF9, 0x48, 0x8B, 0x8B, 0x28, 0x01, 0x00, 0x00, 0x48, 0x85, 0xC9,
+                                        0x0F, 0x84, 0x02, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x41, 0x30, 0x48, 0x85,
+                                        0xC0, 0x75};
 constexpr size_t kHintHold = 0x51;
 struct KeyArray
 {
@@ -105,21 +105,28 @@ struct KeyArray
     uint32_t capacity;
     uint32_t size;
 };
-using HintData_t = uint64_t (*)(void*, KeyArray*, uint8_t*);
+// In 2.51 the manager looks up the keys internally. Only edit the copy
+// made for this controller, leaving the manager's cached array intact.
+using HintData_t = void (*)(void*, void*, uint32_t, uint8_t*);
+using CopyKeys_t = KeyArray* (*)(KeyArray*, KeyArray*);
+CopyKeys_t g_copyKeysOriginal = nullptr;
+void* g_copyKeysTarget = nullptr;
+void* g_copyKeysReturn = nullptr;
+thread_local uint8_t* t_hintData = nullptr;
 void* g_hintDataTarget = nullptr;
 HintData_t g_hintDataOriginal = nullptr;
 
 // The input system's key text of an action for rich text <Input> tags (tutorials, the Database): with a context
 // (context, action, device) and without (action, device). The text is the keys' EInputKey names without "IK_",
 // several joined by " + "; "None" when the action has no key, which the tag then leaves out.
-constexpr uint8_t kKeyTextPattern[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89,
-                                       0x70, 0x18, 0x48, 0x89, 0x78, 0x20, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x83,
-                                       0x7C, 0x24, 0x60, 0x00, 0x49, 0x8B, 0xF9, 0x49, 0x8B, 0xF0, 0x48, 0x8B, 0xEA,
-                                       0x4C, 0x8B, 0xF9, 0x75};
-constexpr uint8_t kKeyText2Pattern[] = {0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89,
-                                        0x70, 0x18, 0x48, 0x89, 0x78, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x30, 0x41,
-                                        0x8B, 0xE9, 0x49, 0x8B, 0xF8, 0x48, 0x8B, 0xF2, 0x4C, 0x8B, 0xF1, 0x45, 0x85,
-                                        0xC9, 0x75};
+constexpr uint8_t kKeyTextPattern[] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x4C, 0x89,
+                                       0x74, 0x24, 0x20, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x83, 0x7C, 0x24,
+                                       0x60, 0x00, 0x49, 0x8B, 0xF9, 0x49, 0x8B, 0xF0, 0x4C, 0x8B, 0xF2, 0x4C,
+                                       0x8B, 0xF9, 0x75, 0x2C, 0xE8, 0xD3, 0xAB, 0x92, 0xFC, 0x33, 0xC9, 0x49};
+constexpr uint8_t kKeyText2Pattern[] = {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89,
+                                        0x7C, 0x24, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x30, 0x41, 0x8B, 0xE9,
+                                        0x49, 0x8B, 0xF8, 0x48, 0x8B, 0xF2, 0x4C, 0x8B, 0xF1, 0x45, 0x85, 0xC9,
+                                        0x75, 0x2A, 0xE8, 0xA5, 0xAC, 0x92, 0xFC, 0x33, 0xC9, 0x48, 0x89, 0x4E};
 using KeyText_t = void* (*)(void*, RED4ext::CString*, uint64_t, uint64_t, uint32_t);
 using KeyText2_t = void* (*)(void*, RED4ext::CString*, uint64_t, uint32_t);
 void* g_keyTextTarget = nullptr;
@@ -132,22 +139,22 @@ using IconTexture_t = bool (*)(void*, const InputKeyData*, IconTexture*, uint32_
 
 // The icon of a key in rich text (<Input key="..."> tags, as the Key Bindings menu's PrepareInputTag writes them): its
 // element asks InputKeyIconManager::GetInputKeyIconTextureData (manager, key, texture, device) for its key every frame,
-// 0xB0 bytes in, with a device of its own: the Xbox One controller (3) for a controller key, on any controller. The
+// 0xBF bytes in, with a device of its own: the Xbox One controller (3) for a controller key, on any controller. The
 // game's hints ask with device 0, the controller in use.
-constexpr uint8_t kRichIconPattern[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B, 0x05, 0x00, 0x00, 0x00, 0x00,
-                                        0x0F, 0x57, 0xC0, 0x48, 0x83, 0x64, 0x24, 0x30, 0x00, 0x4C, 0x8B, 0xD2, 0x48,
-                                        0x83, 0x64, 0x24, 0x38, 0x00, 0x48, 0x8B, 0xD9, 0x44, 0x8B, 0x89, 0xA0, 0x01,
-                                        0x00, 0x00};
-constexpr size_t kRichIconWild = 9; // the 4 bytes of the ink system's address
-constexpr size_t kRichIconCall = 0xB0;
+constexpr uint8_t kRichIconPattern[] = {0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x8B, 0x05, 0xC9,
+                                        0xE4, 0x83, 0x04, 0x45, 0x33, 0xFF, 0x44, 0x8B, 0x89, 0xA0, 0x01, 0x00,
+                                        0x00, 0x0F, 0x57, 0xC0, 0x4C, 0x89, 0x7C, 0x24, 0x40, 0x4C, 0x8B, 0xD2,
+                                        0x4C, 0x89, 0x7C, 0x24, 0x48, 0x48, 0x8B, 0xD9, 0x4C, 0x8B, 0x98, 0x10};
+constexpr size_t kRichIconWild = 11; // the 4 bytes of the ink system's address
+constexpr size_t kRichIconCall = 0xBF;
 constexpr uint32_t kFirstPadKey = 136; // IK_Pad_A_CROSS
 constexpr uint32_t kLastPadKey = 155;  // IK_Pad_Last
 void* g_richIconReturn = nullptr; // where the rich text element's call returns to
 IconTexture_t g_iconOriginal = nullptr;
 std::atomic<uint32_t> g_lastPad = 0; // the controller the icons were last drawn for (EInputDevice)
 
-uint8_t** g_inkSystem = nullptr; // the game's ink::InkSystem pointer, read by UpdateVisuals 0x49 bytes in
-constexpr size_t kVisualsInkSystem = 0x49;
+uint8_t** g_inkSystem = nullptr; // the game's ink::InkSystem pointer, read by UpdateVisuals 0x9F bytes in
+constexpr size_t kVisualsInkSystem = 0x9F;
 void* g_visualsTarget = nullptr;
 Visuals_t g_visualsOriginal = nullptr;
 IconTexture_t g_iconTexture = nullptr;
@@ -261,41 +268,25 @@ thread_local uint32_t t_shownKey = 0;
 
 // An action bound to a key combination has no single key on that device (the game answers no key, or
 // IK_Count). Its hint shows the combination's main key instead.
-InputKeyData* ActionKey_Hook(void* aInk, InputKeyData* aOut, uint64_t aAction)
+uint32_t ActionKey_Hook(void* aInput, uint64_t aAction, uint32_t aDevice)
 {
-    auto result = g_actionKeyOriginal(aInk, aOut, aAction);
-    uint32_t device = 0;
-    if (aOut && (aOut->key == 0 || aOut->key >= kNoKey))
+    auto key = g_actionKeyOriginal(aInput, aAction, aDevice);
+    // This virtual method is also used outside UI hints.
+    if (_ReturnAddress() != g_visualsKeyReturn)
+        return key;
+    if (aDevice && (key == 0 || key >= kNoKey))
     {
         std::lock_guard lock(g_mutex);
         if (auto it = g_combos.find(aAction); it != g_combos.end())
         {
-            device = HintDevice(aInk);
-            auto key = device == kKeyboardDevice ? it->second.keyboard : it->second.pad;
-            if (device != 0 && key != 0)
-                aOut->key = key;
+            auto main = aDevice == kKeyboardDevice ? it->second.keyboard : it->second.pad;
+            if (main)
+                key = main;
         }
     }
-#ifdef MKM_TEST
-    if (aOut && g_testLog)
-    {
-        device = device ? device : HintDevice(aInk);
-        std::tuple<uint64_t, uint32_t, uint32_t, uint8_t> entry{aAction, device, aOut->key, aOut->flag};
-        if (std::find(g_seen.begin(), g_seen.end(), entry) == g_seen.end())
-        {
-            g_seen.push_back(entry);
-            fprintf(g_testLog, "%s device %u key %u flag %u\n", RED4ext::CName(aAction).ToString(), device,
-                    aOut->key, aOut->flag);
-            fflush(g_testLog);
-        }
-    }
-#endif
-    if (aOut)
-    {
-        t_shownAction = aAction;
-        t_shownKey = aOut->key;
-    }
-    return result;
+    t_shownAction = aAction;
+    t_shownKey = key;
+    return key;
 }
 
 // The calls in a function at aOffset: the target of the call there (E8 rel32), null if no call.
@@ -395,8 +386,17 @@ void Visuals_Hook(void* aHint)
 // main key alone, so its held key is added. When the main key's icon is drawn from the action (UpdateVisuals adds
 // the held key and a "+" there), the list keeps the main key only: each icon drawn from the action shows the whole
 // combination, so a buttonGroup's two showed it twice.
-uint64_t HintData_Hook(void* aHint, KeyArray* aKeys, uint8_t* aData)
+void HintData_Hook(void* aManager, void* aHint, uint32_t aIndex, uint8_t* aData)
 {
+    auto previous = t_hintData;
+    t_hintData = aData;
+    g_hintDataOriginal(aManager, aHint, aIndex, aData);
+    t_hintData = previous;
+}
+
+KeyArray* CopyKeys_Hook(KeyArray* aOut, KeyArray* aKeys)
+{
+    auto aData = _ReturnAddress() == g_copyKeysReturn ? t_hintData : nullptr;
     if (aKeys && aData && aKeys->entries && aKeys->size > 0 && aKeys->size < 8)
     {
         ComboKeys combo;
@@ -447,11 +447,11 @@ uint64_t HintData_Hook(void* aHint, KeyArray* aKeys, uint8_t* aData)
             if (changed)
             {
                 KeyArray edited{keys.data(), static_cast<uint32_t>(keys.size()), static_cast<uint32_t>(keys.size())};
-                return g_hintDataOriginal(aHint, &edited, aData);
+                return g_copyKeysOriginal(aOut, &edited);
             }
         }
     }
-    return g_hintDataOriginal(aHint, aKeys, aData);
+    return g_copyKeysOriginal(aOut, aKeys);
 }
 
 uint32_t KeyValue(const std::string& aName);
@@ -523,9 +523,7 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
     auto target = FindCode(kNamePattern, sizeof(kNamePattern));
     if (!target)
         return false;
-    // The lookup's layout must match too: the jbe's target, 0x29 bytes in.
-    auto rel = *reinterpret_cast<int32_t*>(target + sizeof(kNamePattern));
-    auto lookup = target + sizeof(kNamePattern) + 4 + rel + kLookupOffset;
+    auto lookup = target + kLookupOffset;
     if (memcmp(lookup, kLookupPattern, sizeof(kLookupPattern)) != 0)
         return false;
     if (!aSdk->hooking->Attach(aHandle, target, reinterpret_cast<void*>(&GetName_Hook),
@@ -543,9 +541,11 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
     // key through the function above and read the ink system the same way.
     auto visuals = FindCode(kVisualsPattern, sizeof(kVisualsPattern));
     auto inkLoad = visuals ? visuals + kVisualsInkSystem : nullptr;
-    if (visuals && g_actionKeyTarget && CallTarget(visuals, kVisualsActionKeyCall) == g_actionKeyTarget &&
-        inkLoad[0] == 0x48 && inkLoad[1] == 0x8B && inkLoad[2] == 0x0D)
+    constexpr uint8_t queryKey[] = {0xFF, 0x90, 0x50, 0x01, 0x00, 0x00};
+    if (visuals && g_actionKeyTarget && memcmp(visuals + kVisualsActionKeyCall, queryKey, sizeof(queryKey)) == 0 &&
+        inkLoad[0] == 0x48 && inkLoad[1] == 0x8B && inkLoad[2] == 0x35)
     {
+        g_visualsKeyReturn = visuals + kVisualsActionKeyCall + sizeof(queryKey);
         g_inkSystem = reinterpret_cast<uint8_t**>(inkLoad + 7 + *reinterpret_cast<int32_t*>(inkLoad + 3));
         g_iconTexture = reinterpret_cast<IconTexture_t>(CallTarget(visuals, kVisualsIconCall));
         if (g_iconTexture && aSdk->hooking->Attach(aHandle, visuals, reinterpret_cast<void*>(&Visuals_Hook),
@@ -574,9 +574,19 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
         g_keyText2Target = at;
     // The held key in the HUD's input hints.
     auto hintData = FindCode(kHintDataPattern, sizeof(kHintDataPattern));
-    if (hintData && aSdk->hooking->Attach(aHandle, hintData, reinterpret_cast<void*>(&HintData_Hook),
-                                          reinterpret_cast<void**>(&g_hintDataOriginal)))
+    constexpr size_t copyCall = 0x150;
+    constexpr uint8_t copyStart[] = {0x41, 0x56, 0x48, 0x83, 0xEC, 0x40, 0x4C, 0x8B, 0xF1};
+    auto copy = hintData ? CallTarget(hintData, copyCall) : nullptr;
+    if (copy && memcmp(copy, copyStart, sizeof(copyStart)) == 0 &&
+        aSdk->hooking->Attach(aHandle, hintData, reinterpret_cast<void*>(&HintData_Hook),
+                              reinterpret_cast<void**>(&g_hintDataOriginal)))
+    {
         g_hintDataTarget = hintData;
+        g_copyKeysReturn = hintData + copyCall + 5;
+        if (aSdk->hooking->Attach(aHandle, copy, reinterpret_cast<void*>(&CopyKeys_Hook),
+                                  reinterpret_cast<void**>(&g_copyKeysOriginal)))
+            g_copyKeysTarget = copy;
+    }
 #ifdef MKM_TEST
     HMODULE self = nullptr;
     wchar_t path[MAX_PATH];
@@ -601,6 +611,8 @@ bool KeyIcons::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aH
 
 void KeyIcons::Detach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHandle aHandle)
 {
+    if (g_copyKeysOriginal && g_copyKeysTarget)
+        aSdk->hooking->Detach(aHandle, g_copyKeysTarget);
     if (g_hintDataOriginal && g_hintDataTarget)
         aSdk->hooking->Detach(aHandle, g_hintDataTarget);
     if (g_keyTextOriginal && g_keyTextTarget)

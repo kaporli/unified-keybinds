@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.6 (2026-12-25)
+
+- Updated the RED4ext SDK and native hooks for Cyberpunk 2077 2.51, including shared keys, controller input and combination hints.
+
 ## 2.2.5 (2026-12-08)
 
 - Fix: Open Journal in the phone's message popup stayed on J. It follows the Journal key, hint included.

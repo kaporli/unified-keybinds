@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(ModKeybindsMenu VERSION 2.2.5 LANGUAGES CXX)
+project(ModKeybindsMenu VERSION 2.2.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,7 +44,9 @@ add_custom_command(
 target_sources(ModKeybindsMenu PRIVATE "${GEN}/HoldToggleExceptions.hpp")
 
 target_include_directories(ModKeybindsMenu PRIVATE deps/pugixml/src deps/json "${GEN}")
-target_compile_definitions(ModKeybindsMenu PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_definitions(ModKeybindsMenu PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
+    MKM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} MKM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    MKM_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 
 # Test builds read back live input mappings (natives ModKeybindsMenu_TestMapping, ModKeybindsMenu_TestHash).
 option(MKM_TEST "Build test natives" OFF)

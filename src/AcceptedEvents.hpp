@@ -11,7 +11,7 @@
 // same for every device. Each rule says per device: as set, every event, without the hold events, ...
 // So a (Hold) action sharing a button starts on a long press only on the device where it is shared,
 // and the action it shares with stops reacting to that hold there.
-// Game 2.5: a hook on the game's event delivery passes or drops each event of an action with a rule,
+// Game 2.51: a hook on the game's event delivery passes or drops each event of an action with a rule,
 // the device taken from the event's key. If any function is not found, nothing is hooked and the
 // game's input is left as it is.
 namespace AcceptedEvents

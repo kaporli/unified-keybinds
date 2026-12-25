@@ -15,15 +15,16 @@
 
 namespace
 {
-// Game 2.5 functions, found by their code rather than their address.
+// Game 2.51 functions, found by their code rather than their address.
 // Registers one mapping of an action in an input context with its accepted events:
-// bool (registry, context name, action name, mapping name, accepted events, flag, flag).
+// bool (registry, action name, mapping name, accepted events, flag, flag).
 // The first registration of an action creates its runtime object and copies the events into it.
 constexpr const char* kRegisterPattern =
-    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 8B 81 0C 01 00 00 49 8B D9 49 8B F8 33 F6";
+    "4C 89 4C 24 20 4C 89 44 24 18 48 89 54 24 10 55 53 57 41 55 48 8D 6C 24 D1 48 81 EC C8 00"
+    " 00 00 48 8B FA 4C 8B E9 48 8B 49 08 49 8B D0 49 8B D8";
 // Constructor of an action's runtime object: (object, action name, mapping name, flag).
-constexpr const char* kInitPattern = "4C 89 44 24 18 53 48 83 EC 20 48 8B D9 48 89 11 33 D2 48 8D 05 ?? ?? ?? ?? "
-                                     "48 89 51 10 48 83 C1 08 48 89 01 88 53 3F 48 89 53 70";
+constexpr const char* kInitPattern =
+    "48 89 5C 24 08 48 89 6C 24 10 56 57 41 56 48 83 EC 20 48 8B F1 48 89 11 33 C9";
 // The object's accepted event list in use (the delivery filter reads it).
 constexpr size_t kInUseList = 0x118;
 
@@ -36,25 +37,25 @@ struct EventList // the game's array of event ids
 
 // Delivers one event of an action to its listeners, after the accepted events filter (the list in use):
 // (action object, event, consumed).
-constexpr const char* kDeliverPattern = "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 4C 89 60 20 55 41 56 41 57 "
-                                        "48 8D 68 A1 48 81 EC 90 00 00 00 48 8B F1 4D 8B F8";
-// Event constructor: (event, action name, type, value, payload, flag, binding word).
-constexpr const char* kEventPattern = "48 83 EC 28 4C 8B CA E8 ?? ?? ?? ?? 0F B7 44 24 60 4C 8D 15 ?? ?? ?? ?? "
-                                      "66 89 41 50 48 8B 44 24 50 48 89 41 58 8A 44 24 58";
-// Event destructor (event): the base object's, as the game calls it on the events it builds on the stack.
-// The pattern runs on into the base constructor right after it, which the event constructor calls first.
-constexpr const char* kEventDtorPattern =
-    "40 53 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B D9 48 89 01 E8 ?? ?? ?? ?? 48 8B CB 48 83 C4 20 5B "
-    "E9 ?? ?? ?? ?? CC CC CC 33 D2 48 8D 05 ?? ?? ?? ?? 48 89 01 48 89 51 08 48 89 51 10";
+constexpr const char* kDeliverPattern =
+    "40 55 56 41 56 41 57 48 8D 6C 24 C1 48 81 EC A8 00 00 00 48 8B F1 4D 8B F8 8B 4A 48 4C 8B"
+    " F2 48 8B 86 18 01 00 00 44 8B 8E 24 01 00 00";
+// 2.51 inlines event construction and destruction. Match the complete stack-event
+// sequence so the relative references below all belong to the same emission.
+constexpr const char* kEmissionPattern =
+    "F0 48 0F C1 0D 91 B0 68 01 48 FF C1 48 89 54 24 78 48 89 4C 24 48 49 8B D2 48 8D 0D 2A 5F"
+    " B8 00 44 88 84 24 80 00 00 00 48 89 4C 24 20 4C 8D 44 24 20 49 8B C9 F3 0F 11 54 24 6C F3"
+    " 0F 7F 44 24 50 48 89 44 24 60 C7 44 24 68 07 00 00 00 4C 89 9C 24 88 00 00 00 4C 89 9C 24"
+    " 90 00 00 00 E8 07 34 00 00 48 8D 05 90 39 AA 00 48 8D 4C 24 20 48 89 44 24 20 E8 71 03 98"
+    " FC 48 8D 4C 24 20 E8 57 FB 92 FC";
 // A record listener's event handler (the game's state machine queries read its records): its vtable's second
 // slot. (listener, event, result).
-constexpr const char* kListenerPattern = "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 49 8B F0 48 8B DA 48 8B F9 E8 ?? ?? ?? ?? "
-                                         "48 8B 43 40 48 8D 4F 20 48 8D 54 24 30";
-constexpr size_t kEventBaseCtor = 0x28; // the base constructor, from the destructor
-constexpr size_t kListenerUpdateCall = 0x18; // OnEvent's call of the record update (0x1408c18c8)
+constexpr const char* kListenerPattern =
+    "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 49 8B F0 48 8B DA 48 8B F9 E8 13 FD FF FF 48"
+    " 8B 47 20 8B 4F 2C";
+constexpr size_t kListenerUpdateCall = 0x18;
 // The record update: its records at +8 (array, count), 0x30 bytes each; an event sets +0x10 (state time) to 0.
-constexpr uint8_t kRecordUpdateStart[] = {0x48, 0x83, 0xEC, 0x68, 0x4C, 0x8D, 0x49, 0x08};
-constexpr size_t kEventCtorCall = 7;    // the event constructor's call of it
+constexpr uint8_t kRecordUpdateStart[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x60, 0x4C, 0x8B, 0x41, 0x08, 0x48, 0x8D, 0x59, 0x08, 0x44, 0x8B};
 // Event fields: action name, type (gameinputActionType), value, binding word (the EInputKey of the key or
 // button; 0 for events made here), payload. Action object fields: hold timeout, flags (0x04 pressed, 0x02
 // copied into its events), last binding word.
@@ -83,8 +84,9 @@ constexpr size_t kRecordSince = 0x10;
 // presses here) and before the game maps it to actions: (raw input, key, state, value, payload, flag). The key is
 // the EInputKey of the key or button, state 1 down, 2 up, 3 axis value. Every device the game reads comes through
 // here with the same key ids (an Xbox or a PlayStation controller alike).
-constexpr const char* kRawPattern = "48 8B C4 F3 0F 11 58 20 44 89 40 18 66 89 50 10 53 55 56 57 41 54 41 55 41 56 "
-                                    "41 57 48 81 EC C8 00 00 00";
+constexpr const char* kRawPattern =
+    "48 8B C4 48 89 58 10 44 89 40 18 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48"
+    " 8B BC 24 10 01 00 00 44 0F B7 EA 0F 29 70 B8 48 8B E9 0F 29 78 A8 0F 28 F3";
 constexpr uint32_t kRawDown = 1;
 constexpr uint32_t kRawUp = 2;
 constexpr uint32_t kRawAxis = 3;
@@ -93,12 +95,11 @@ constexpr uint16_t kRightTrigger = 151; // IK_Pad_RightTrigger
 // A trigger counts as held past a light press (30 of 255).
 constexpr float kTriggerDown = 30.0f / 255.0f;
 
-using Register_t = bool (*)(void*, uint64_t, uint64_t, uint64_t, EventList*, uint8_t, uint8_t);
+using Register_t = bool (*)(void*, uint64_t, uint64_t, EventList*, uint8_t, uint8_t);
 using Raw_t = uint64_t (*)(void*, uint16_t, uint32_t, float, uint64_t, uint8_t);
 // The action constructor takes 7 arguments (3 on the stack); all are passed through unchanged.
 using Init_t = void* (*)(void*, uint64_t, uint64_t, uint8_t, uint8_t, uint64_t, uint64_t);
 using Deliver_t = uint64_t (*)(uint8_t*, uint8_t*, bool*);
-using Event_t = void* (*)(void*, uint64_t, uint32_t, float, uint64_t, uint8_t, uint16_t);
 using EventDtor_t = void (*)(void*);
 
 void* g_registerTarget = nullptr;
@@ -107,7 +108,10 @@ void* g_initTarget = nullptr;
 Init_t g_initOriginal = nullptr;
 void* g_deliverTarget = nullptr;
 Deliver_t g_deliverOriginal = nullptr;
-Event_t g_event = nullptr;
+void* g_eventTable = nullptr;
+void* g_baseTable = nullptr;
+volatile LONG64* g_eventSerial = nullptr;
+EventDtor_t g_eventCleanup = nullptr;
 EventDtor_t g_eventDtor = nullptr;
 void* g_listenerOnEvent = nullptr;
 void* g_recordUpdate = nullptr; // the record update OnEvent calls first; slot 1 of the state machines' listeners
@@ -473,11 +477,11 @@ void* Init_Hook(void* aObject, uint64_t aAction, uint64_t aMapping, uint8_t aPri
     return result;
 }
 
-bool Register_Hook(void* aRegistry, uint64_t aContext, uint64_t aAction, uint64_t aMapping, EventList* aEvents,
+bool Register_Hook(void* aRegistry, uint64_t aAction, uint64_t aMapping, EventList* aEvents,
                    uint8_t aFlag1, uint8_t aFlag2)
 {
     DeliveryLock(delivering);
-    bool result = g_registerOriginal(aRegistry, aContext, aAction, aMapping, aEvents, aFlag1, aFlag2);
+    bool result = g_registerOriginal(aRegistry, aAction, aMapping, aEvents, aFlag1, aFlag2);
     std::lock_guard lock(g_mutex);
     auto rule = Find(aAction);
     if (!rule)
@@ -603,20 +607,28 @@ uint64_t Deliver(Send aSend, uint8_t* aObject, uint8_t* aEvent, bool* aConsumed)
     return result;
 }
 
-// An event made here with the game's constructor, delivered, then destroyed with the game's destructor (the
-// game does the same with the events it builds on the stack). A dropped one is never made.
+// Mirror the inline stack event in the game, including its unique serial and both cleanup calls.
 void DeliverMade(Send aSend, uint8_t* aObject, uint64_t aName, uint32_t aType, float aValue, uint64_t aPayload,
                  uint8_t aFlag, uint16_t aWord, bool* aConsumed = nullptr)
 {
     if (aSend == Send::Drop)
         return;
     alignas(16) uint8_t event[kEventSize] = {};
-    g_event(event, aName, aType, aValue, aPayload, aFlag, aWord);
+    *reinterpret_cast<void**>(event) = g_eventTable;
+    *reinterpret_cast<LONG64*>(event + 0x28) = InterlockedIncrement64(g_eventSerial);
+    *reinterpret_cast<uint64_t*>(event + kEventName) = aName;
+    *reinterpret_cast<uint32_t*>(event + kEventType) = aType;
+    *reinterpret_cast<float*>(event + kEventValue) = aValue;
+    *reinterpret_cast<uint16_t*>(event + kEventWord) = aWord;
+    *reinterpret_cast<uint64_t*>(event + kEventPayload) = aPayload;
+    event[kEventFlag] = aFlag;
     bool consumed = false;
     Deliver(aSend, aObject, event, aConsumed ? aConsumed : &consumed);
     Diag("made %llx type %u word %u: +10 %p +20 %p +38 %p, destroyed", static_cast<unsigned long long>(aName), aType,
          aWord, *reinterpret_cast<void**>(event + 0x10), *reinterpret_cast<void**>(event + 0x20),
          *reinterpret_cast<void**>(event + 0x38));
+    *reinterpret_cast<void**>(event) = g_baseTable;
+    g_eventCleanup(event);
     g_eventDtor(event);
 }
 
@@ -1104,20 +1116,15 @@ bool AcceptedEvents::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHan
     g_registerTarget = FindPattern(kRegisterPattern);
     g_initTarget = FindPattern(kInitPattern);
     g_deliverTarget = FindPattern(kDeliverPattern);
-    auto event = static_cast<uint8_t*>(FindPattern(kEventPattern));
-    auto dtor = static_cast<uint8_t*>(FindPattern(kEventDtorPattern));
+    auto emission = static_cast<uint8_t*>(FindPattern(kEmissionPattern));
     g_listenerOnEvent = FindPattern(kListenerPattern);
 #ifdef MKM_DIAG
     OpenDiag();
-    Diag("diagnostic build, register %p init %p deliver %p event %p dtor %p listener %p", g_registerTarget,
-         g_initTarget, g_deliverTarget, event, dtor, g_listenerOnEvent);
+    Diag("diagnostic build, register %p init %p deliver %p emission %p listener %p", g_registerTarget,
+         g_initTarget, g_deliverTarget, emission, g_listenerOnEvent);
 #endif
     // All or nothing: without every function the game's input is left as it is.
-    if (!g_registerTarget || !g_initTarget || !g_deliverTarget || !event || !dtor || !g_listenerOnEvent)
-        return false;
-    // The destructor belongs to the event: the event constructor calls the base constructor that follows it.
-    if (event[kEventCtorCall] != 0xE8 ||
-        event + kEventCtorCall + 5 + *reinterpret_cast<int32_t*>(event + kEventCtorCall + 1) != dtor + kEventBaseCtor)
+    if (!g_registerTarget || !g_initTarget || !g_deliverTarget || !emission || !g_listenerOnEvent)
         return false;
     // The record update OnEvent calls, checked by its first bytes.
     auto onEvent = static_cast<uint8_t*>(g_listenerOnEvent);
@@ -1127,8 +1134,17 @@ bool AcceptedEvents::Attach(const RED4ext::v1::Sdk* aSdk, RED4ext::v1::PluginHan
     if (memcmp(update, kRecordUpdateStart, sizeof(kRecordUpdateStart)) != 0)
         return false;
     g_recordUpdate = update;
-    g_event = reinterpret_cast<Event_t>(event);
-    g_eventDtor = reinterpret_cast<EventDtor_t>(dtor);
+    // Offsets point just past each RIP-relative displacement. The signature checks
+    // the instructions and displacements before any of these addresses are used.
+    auto relative = [emission](size_t end) {
+        return emission + end + *reinterpret_cast<const int32_t*>(emission + end - 4);
+    };
+    g_eventSerial = reinterpret_cast<volatile LONG64*>(relative(0x09));
+    g_eventTable = relative(0x20);
+    g_baseTable = relative(0x6A);
+    g_eventCleanup = reinterpret_cast<EventDtor_t>(relative(0x79));
+    g_eventDtor = reinterpret_cast<EventDtor_t>(relative(0x83));
+
     // A hook that can't be detached again stays live: its trampoline is kept so it still reaches the game's
     // function. The feature stays off unless all three are attached.
     auto rollback = [&](void* aTarget, auto& aOriginal) {
