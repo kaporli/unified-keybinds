@@ -1736,8 +1736,8 @@ bool IsCombo(const Keybinds::Action& aAction, const std::string& aKey)
     return aKey.find('+') != std::string::npos || (aKey == aAction.defaultKey && !aAction.combo.empty());
 }
 
-// The entries whose change only applies after a restart: a key combination that differs from startup,
-// an entry whose binding the game dropped. Empty when there are none or the player was already told about exactly these.
+// The entries whose change only applies after a restart: a key combination that differs from startup, a trigger
+// in place of a button or the reverse, an entry whose binding the game dropped. Empty when there are none or the player was already told about exactly these.
 void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, RED4ext::DynArray<RED4ext::CName>* aOut,
                           const RED4ext::rtti::IType*)
 {
@@ -1767,7 +1767,8 @@ void Native_RestartNotice(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, R
             }
             if (key == loaded->second)
                 continue;
-            if (IsCombo(*action, key) || IsCombo(*action, loaded->second))
+            if (IsCombo(*action, key) || IsCombo(*action, loaded->second) ||
+                Keybinds::ChangesKind(*action, key, loaded->second))
                 pending[name] = key;
         }
     }

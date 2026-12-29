@@ -212,8 +212,8 @@ private func PopulateCategorySettingsOptions(idx: Int32) -> Void {
 }
 
 // The game's entries end their wait on any key; an entry of the other kind keeps waiting. A
-// controller entry also keeps waiting for a trigger when it has a button, and the reverse: the game
-// drops a button moved between the two.
+// controller entry of the game also keeps waiting for a trigger when it has a button, and the reverse: the
+// game drops a button moved between the two. A mod's entry takes both, from the next launch.
 @wrapMethod(SettingsSelectorControllerKeyBinding)
 protected cb func OnKeyBindingEvent(e: ref<KeyBindingEvent>) -> Bool {
   if this.IsListeningForInput() && NotEquals(e.keyName, n"IK_Escape") {

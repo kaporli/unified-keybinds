@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.7 (2026-12-29)
+
+- Fix: with a CET mod that hooks Mod Settings, applying a changed mod setting (in Mod Configuration Menu, for example) crashed the game. UK now reads the options once per change instead of once per key, so Apply is also faster with many mods.
+- Fix: a mod's controller entry with a trigger as its default (Finisher Overhaul's Finisher and Savage Sling) refused every button since 1.5.0. Mod entries take triggers and buttons alike. Going from one to the other applies after a restart, and the menu says so.
+
 ## 2.2.6 (2026-12-25)
 
 - Updated the RED4ext SDK and native hooks for Cyberpunk 2077 2.51, including shared keys, controller input and combination hints.

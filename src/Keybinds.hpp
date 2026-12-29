@@ -214,10 +214,15 @@ inline constexpr const char* kNoKey = "IK_Unknown0A";
 std::string StartKey(const Action& aAction, const std::map<std::string, std::string>& aSaved);
 
 // False for a key the entry can't take: a key of the other device, or on a controller entry a trigger
-// for a button or the reverse (the game then drops the button from the mapping until it restarts). A
+// for a button or the reverse (the game then drops the button from the mapping until it restarts), except on
+// an entry of a mod's action, whose mapping gets the button at the next launch (MarkRebindable). A
 // combination is two keys of the entry's kind, no triggers, not for Native Settings UI or RCF keys.
 // Unbound and the entry's default fit any entry.
 bool Fits(const Action& aAction, const std::string& aKey);
+
+// True when aKey is a trigger and the entry's row was loaded with a button (aLoaded, its key at startup), or
+// the reverse: the game drops the row or never presses the action until it restarts.
+bool ChangesKind(const Action& aAction, const std::string& aKey, const std::string& aLoaded);
 
 // True for an entry that takes a key combination: a button mapping (not an axis), not a key Native
 // Settings UI or RCF reads (a single key), not a trigger (an axis to the game). Both devices.

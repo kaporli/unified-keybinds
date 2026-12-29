@@ -1003,11 +1003,29 @@ bool Keybinds::TakesCombo(const Action& aAction)
     return aAction.buttonMapping && aAction.name.rfind("NSUI_", 0) != 0 && aAction.modId.empty() && !(aAction.pad && trigger);
 }
 
+namespace
+{
+bool IsTrigger(const std::string& aKey)
+{
+    return aKey == "IK_Pad_LeftTrigger" || aKey == "IK_Pad_RightTrigger";
+}
+
+// A controller entry of a mod's action: takes a button in place of a trigger and the reverse, from the next
+// launch (MarkRebindable writes the row). Not the game's own entries (their buttons follow the control
+// scheme) and not RCF's (RCF sets its keys itself).
+bool TakesOtherKind(const Keybinds::Action& aAction)
+{
+    return aAction.pad && aAction.buttonMapping && aAction.modId.empty() && aAction.gameOption.empty() &&
+           aAction.group.empty() && !aAction.scheme && aAction.defaultKey != Keybinds::kUnbound &&
+           aAction.name.rfind("NSUI_", 0) != 0;
+}
+} // namespace
+
 bool Keybinds::Fits(const Action& aAction, const std::string& aKey)
 {
     if (aKey == kUnbound || aKey == aAction.defaultKey)
         return true;
-    auto trigger = [](const std::string& k) { return k == "IK_Pad_LeftTrigger" || k == "IK_Pad_RightTrigger"; };
+    auto trigger = IsTrigger;
     // A key of the entry's own kind: a controller button for a controller entry, else a keyboard or mouse key.
     auto own = [&](const std::string& k) { return k.rfind("IK_", 0) == 0 && IsPad(k) == aAction.pad; };
     // A combination: two keys of the entry's kind, no triggers (an axis to the game). Native Settings
@@ -1017,7 +1035,14 @@ bool Keybinds::Fits(const Action& aAction, const std::string& aKey)
         auto held = aKey.substr(0, plus), pressed = aKey.substr(plus + 1);
         return TakesCombo(aAction) && own(held) && own(pressed) && held != pressed && !trigger(held) && !trigger(pressed);
     }
-    return own(aKey) && (!aAction.pad || trigger(aKey) == trigger(aAction.defaultKey));
+    return own(aKey) && (!aAction.pad || trigger(aKey) == trigger(aAction.defaultKey) || TakesOtherKind(aAction));
+}
+
+bool Keybinds::ChangesKind(const Action& aAction, const std::string& aKey, const std::string& aLoaded)
+{
+    // An entry unbound at startup has the row of its default.
+    const auto& row = IsPad(aLoaded) ? aLoaded : aAction.defaultKey;
+    return TakesOtherKind(aAction) && IsPad(aKey) && IsPad(row) && IsTrigger(aKey) != IsTrigger(row);
 }
 
 std::string Keybinds::GroupPath(const Action& aAction)
@@ -1690,6 +1715,18 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
             rows[m].push_back({a.name, bound ? saved->second.substr(0, saved->second.find('+')) : std::string(kNoKey)});
     }
 
+    // Entries on a button in place of a trigger, or the reverse: the game drops the row when the overrides
+    // change it to the other kind, so it is written with the saved button.
+    std::map<std::string, std::string> otherKind;
+    for (const auto& a : aActions)
+    {
+        if (!TakesOtherKind(a))
+            continue;
+        auto key = StartKey(a, aSaved);
+        if (IsPad(key) && key.find('+') == std::string::npos && IsTrigger(key) != IsTrigger(a.defaultKey))
+            otherKind[a.name] = key;
+    }
+
     auto groups = ReadGroups(doc);
     bool changed = false;
     for (auto mapping : doc.child("bindings").children("mapping"))
@@ -1736,6 +1773,24 @@ std::string Keybinds::MarkRebindable(const fs::path& aMerged, const std::vector<
                     changed = true;
                 }
             }
+        }
+        for (auto button : mapping.children("button"))
+        {
+            auto other = otherKind.find(button.attribute("overridableUI").as_string());
+            std::string id = button.attribute("id").as_string();
+            if (other == otherKind.end() || !IsPad(id) || IsTrigger(id) == IsTrigger(other->second))
+                continue;
+            button.attribute("id") = other->second.c_str();
+            // How far a trigger is pulled: without them it is an axis and never presses the action. The values
+            // most of the game's own trigger rows have. A button has none.
+            button.remove_attribute("thresholdPress");
+            button.remove_attribute("thresholdRelease");
+            if (IsTrigger(other->second))
+            {
+                button.append_attribute("thresholdPress") = "0.5";
+                button.append_attribute("thresholdRelease") = "0.55";
+            }
+            changed = true;
         }
     }
 
